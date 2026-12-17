@@ -17,9 +17,10 @@ file.
 ## Download & run (no install needed)
 
 Grab **`Markgo.exe`** from the
-[Releases page](https://github.com/DeepanshuK2002/Markgo/releases) and
-double-click it. The executable is self-contained - Python, Qt and every other
-dependency are bundled, so there is nothing to install.
+[Releases page](https://github.com/DeepanshuK2002/Markgo/releases) (or the
+[website](https://deepanshuk2002.github.io/Markgo/)) and double-click it. The
+executable is self-contained - Python, Qt and every other dependency are
+bundled, so there is nothing to install.
 
 > Windows SmartScreen may warn about an unsigned application the first time.
 > Choose **More info → Run anyway**.

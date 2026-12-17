@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Markgo - offline PDF watermark cleaner</title>
+  <meta name="description" content="Markgo removes watermarks and overlays from PDFs you own. Fully offline Windows desktop app - portable exe, no installation.">
+  <link rel="icon" href="favicon.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #000000;
+      --panel: #161618;
+      --line: #2c2c2f;
+      --text: #ffffff;
+      --muted: #818181;
+      --accent: #EB5B00;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Geist, sans-serif;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 720px; margin: 0 auto; padding: 72px 24px 48px; }
+    header { text-align: center; }
+    .logo { width: 112px; height: 112px; }
+    h1 { font-size: 42px; margin: 18px 0 6px; letter-spacing: -1px; }
+    .tag { color: var(--muted); font-size: 18px; margin: 0 auto 34px; max-width: 520px; }
+    .download {
+      display: inline-block;
+      background: #FCFCFD;
+      color: #36395A;
+      text-decoration: none;
+      font-family: "Geist Mono", ui-monospace, Consolas, monospace;
+      font-weight: 600;
+      font-size: 15px;
+      padding: 15px 30px;
+      border-radius: 8px;
+      border-bottom: 5px solid #D6D6E7;
+      transition: transform .12s ease, filter .12s ease;
+    }
+    .download:hover { filter: brightness(0.97); transform: translateY(-1px); }
+    .download:active { transform: translateY(2px); border-bottom-width: 3px; }
+    .meta { color: var(--muted); font-size: 13px; margin-top: 14px; }
+    section {
+      margin-top: 44px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 28px;
+    }
+    h2 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1.6px;
+      color: var(--muted);
+      margin: 0 0 14px;
+    }
+    p { margin: 0 0 12px; }
+    ul { margin: 0; padding-left: 20px; }
+    li { margin: 7px 0; }
+    li::marker { color: var(--accent); }
+    footer { margin-top: 38px; color: var(--muted); font-size: 13px; text-align: center; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    @media (max-width: 520px) {
+      main { padding-top: 48px; }
+      h1 { font-size: 34px; }
+      section { padding: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img class="logo" src="logo.png" alt="Markgo logo">
+      <h1>Markgo</h1>
+      <p class="tag">Remove watermarks and overlays from PDFs you own - fully offline.</p>
+      <a class="download"
+         href="https://github.com/DeepanshuK2002/Markgo/releases/latest/download/Markgo.exe">
+        Download Markgo.exe
+      </a>
+      <p class="meta">Portable Windows executable &middot; no installation &middot; always the latest release</p>
+    </header>
+
+    <section>
+      <h2>What it does</h2>
+      <p>Markgo is a Windows desktop app built around a conservative structural
+        engine: it understands how a watermark is embedded in a PDF and removes
+        exactly that object, leaving fonts, tables, hyperlinks and page geometry
+        untouched. The original file is never modified.</p>
+      <ul>
+        <li>Removes tagged watermark layers, banner images, stamps, optional-content layers, repeated text, page headers and footers</li>
+        <li>Never removes copyright or ownership notices - unsupported watermarks are reported instead of faked</li>
+        <li>Before/after preview with a draggable divider, batch queue and a per-file processing report</li>
+        <li>Optional OCR text layer and page numbering (simple or <em>n/total</em>, six positions)</li>
+        <li>Dark, light or system theme, verified output page by page</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Requirements</h2>
+      <p>Windows 10 or 11. Nothing else - the download bundles Python, Qt and
+        every dependency, so it runs straight from the file.</p>
+    </section>
+
+    <footer>
+      <a href="https://github.com/DeepanshuK2002/Markgo">GitHub repository</a> &middot;
+      <a href="https://github.com/DeepanshuK2002/Markgo/releases">Release notes</a> &middot;
+      built by <a href="https://github.com/DeepanshuK2002">Deepanshu Kashyap</a>
+    </footer>
+  </main>
+</body>
+</html>
