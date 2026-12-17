@@ -198,17 +198,24 @@ class _MenuTickRow(QWidget):
     activated = Signal()
     HEIGHT = 28
 
-    def __init__(self, text: str, parent=None):
+    def __init__(self, text: str, parent=None, show_tick: bool = True):
         super().__init__(parent)
         self._text = text
         self._checked = False
         self._hover = False
+        self._show_tick = show_tick
+        self._accent = False
         self.setFixedHeight(self.HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     def set_checked(self, checked: bool) -> None:
         self._checked = bool(checked)
+        self.update()
+
+    def set_text(self, text: str, accent: bool = False) -> None:
+        self._text = text
+        self._accent = accent
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
@@ -241,11 +248,11 @@ class _MenuTickRow(QWidget):
             painter.setBrush(QColor(p["hover"]))
             painter.drawRoundedRect(self.rect(), 4, 4)
         painter.setFont(theme.base_font(True))
-        painter.setPen(QColor(p["primary"]))
+        painter.setPen(QColor(p["green"] if self._accent else p["primary"]))
         painter.drawText(
             self.rect().adjusted(10, 0, -10, 0),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
-        if self._checked:
+        if self._show_tick and self._checked:
             pen = QPen(QColor(p["primary"]), 2)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -620,11 +627,14 @@ class MainWindow(QMainWindow):
         self._preview_worker: Optional[PreviewWorker] = None
         self._batch_worker: Optional[BatchWorker] = None
         self._update_worker: Optional[UpdateWorker] = None
+        self._latest_update: Optional[tuple[str, str, str]] = None
+        self._update_check_user = False
         self._jobs: list[Job] = []
 
         self._build_ui()
         self._apply_theme()
         self._restore_ui_state()
+        QTimer.singleShot(1500, lambda: self._check_updates(user=False))
 
         hints = QApplication.instance().styleHints()
         if hints is not None and hasattr(hints, "colorSchemeChanged"):
@@ -961,8 +971,11 @@ class MainWindow(QMainWindow):
             self.theme_actions[key] = action
 
         self.settings_menu.addSeparator()
-        self.check_updates_action = self.settings_menu.addAction("Check for updates")
-        self.check_updates_action.triggered.connect(self._check_updates)
+        self.update_row = _MenuTickRow("Check for updates", self, show_tick=False)
+        self.update_row.activated.connect(self._check_updates)
+        update_row_action = QWidgetAction(self.settings_menu)
+        update_row_action.setDefaultWidget(self.update_row)
+        self.settings_menu.addAction(update_row_action)
         self.about_action = self.settings_menu.addAction("About Markgo")
         self.about_action.triggered.connect(self._show_about)
 
@@ -1369,9 +1382,15 @@ class MainWindow(QMainWindow):
         anim.start()
 
     # ------------------------------------------------------- updates/about
-    def _check_updates(self) -> None:
-        if self._update_worker is not None:
+    def _check_updates(self, user: bool = True) -> None:
+        if self._latest_update is not None:
+            if user:
+                self._show_update_popup()
             return
+        if self._update_worker is not None:
+            self._update_check_user = self._update_check_user or user
+            return
+        self._update_check_user = user
         worker = UpdateWorker(self)
         worker.ready.connect(self._update_ready)
         worker.failed.connect(self._update_failed)
@@ -1385,21 +1404,36 @@ class MainWindow(QMainWindow):
 
     def _update_ready(self, tag: str, name: str, url: str) -> None:
         if _version_tuple(tag) > _version_tuple(__version__):
-            box = QMessageBox(self)
-            box.setWindowTitle("Update available")
-            box.setText(f"{name or tag} is available.")
-            box.setInformativeText(f"You are running Markgo {__version__}.")
-            open_btn = box.addButton(
-                "Open release", QMessageBox.ButtonRole.AcceptRole)
-            box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            if box.clickedButton() is open_btn and url:
-                QDesktopServices.openUrl(QUrl(url))
+            self._latest_update = (tag, name, url)
+            self.update_row.set_text(f"Update available: {tag}", accent=True)
+            if self._update_check_user:
+                self._show_update_popup()
         else:
-            self._show_warning("Markgo is up to date.")
+            self._latest_update = None
+            self.update_row.set_text("Check for updates")
+            if self._update_check_user:
+                self._show_warning("Markgo is up to date.")
+
+    def _show_update_popup(self) -> None:
+        if not self._latest_update:
+            return
+        tag, name, url = self._latest_update
+        box = QMessageBox(self)
+        box.setWindowTitle("Update available")
+        box.setText(f"{name or tag} is available.")
+        box.setInformativeText(
+            f"You are running Markgo {__version__}.\n"
+            "Download the new version from the release page.")
+        update_btn = box.addButton(
+            "Update", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is update_btn and url:
+            QDesktopServices.openUrl(QUrl(url))
 
     def _update_failed(self) -> None:
-        self._show_warning("Could not check for updates.")
+        if self._update_check_user:
+            self._show_warning("Could not check for updates.")
 
     def _show_about(self) -> None:
         _AboutDialog(self).exec()

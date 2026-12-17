@@ -1,8 +1,10 @@
 # Markgo
 
-**Version 0.01** - offline Windows desktop app for removing watermarks and
+**Version 0.02** - offline Windows desktop app for removing watermarks and
 overlays from PDFs you own, with a before/after preview, batch queue and
 optional OCR.
+
+<p align="center"><img src="assets/icons/app-256.png" width="112" alt="Markgo app icon"></p>
 
 ![Markgo, dark theme](docs/gui_dark.png)
 
@@ -38,9 +40,11 @@ dependency are bundled, so there is nothing to install.
   and zoom
 - **Appearance: Dark, Light or System (auto)** - auto follows the OS scheme and
   is the default
-- **Check for updates** against the GitHub releases (only when you ask - the
-  app stays offline otherwise) and an **About** popup linking the repository
-  and the creator's GitHub profile
+- **Check for updates**: a quiet release check at startup turns the menu
+  entry green as "Update available: vX" when a newer release exists; clicking
+  it opens a small popup with the release info and an Update button. There is
+  also an **About** popup linking the repository and the creator's GitHub
+  profile
 - Batch processing with per-file status; one failure never stops the batch.
   When it finishes, the button becomes a green **Download PDFs** shortcut to the
   output folder
@@ -49,7 +53,8 @@ dependency are bundled, so there is nothing to install.
   `<original> Markgo.pdf`; a folder you pick yourself is remembered across
   launches until you change it
 - Encrypted PDFs are detected and skipped with a clear message
-- Fully offline: no cloud APIs, no subscriptions
+- Fully offline: no cloud APIs, no subscriptions (the only network call is
+  the release-version check for updates)
 
 ## Detected watermark types and processing methods
 

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtCore import QPoint, QPointF, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -21,6 +21,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     load_fonts()
+    QSettings("PDFCleaner", "PDF Cleaner").remove("ui")  # start from defaults
     window = MainWindow()
     window.resize(1240, 820)
     window.show()

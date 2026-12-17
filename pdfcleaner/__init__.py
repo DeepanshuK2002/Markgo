@@ -1,2 +1,2 @@
 """Offline PDF cleaning and document restoration."""
-__version__ = "0.01"
+__version__ = "0.02"
