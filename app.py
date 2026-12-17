@@ -30,7 +30,7 @@ def main() -> int:
     app.setOrganizationName("PDFCleaner")
     app.setStyle("Fusion")
     load_fonts()
-    for name in ("app.png", "app.ico"):
+    for name in ("favicon.ico", "app.png", "app.ico"):
         logo = asset_path("assets", "icons", name)
         if logo.exists():
             app.setWindowIcon(QIcon(str(logo)))

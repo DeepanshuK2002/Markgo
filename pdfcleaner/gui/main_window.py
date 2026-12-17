@@ -544,7 +544,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Markgo")
-        for _name in ("app.png", "app.ico"):
+        for _name in ("favicon.ico", "app.png", "app.ico"):
             _logo = theme.asset_path("assets", "icons", _name)
             if _logo.exists():
                 self.setWindowIcon(QIcon(str(_logo)))
@@ -561,7 +561,6 @@ class MainWindow(QMainWindow):
         self._doc_title = ""
         self._sidebar_sizes: list[int] = []
         self._download_mode = False
-        self._page_number_position = "bottom-center"
         self._warning_anim = None
 
         self._paths: list[Path] = []
@@ -824,31 +823,6 @@ class MainWindow(QMainWindow):
                 "OCRmyPDF is not installed - OCR is optional and stays off")
         self.settings_menu.addSeparator()
 
-        page_menu = self.settings_menu.addMenu("Page numbers")
-        self.page_number_action = page_menu.addAction("Add page numbers")
-        self.page_number_action.setCheckable(True)
-        self.page_number_action.toggled.connect(self._options_changed)
-        page_menu.addSeparator()
-        position_group = QActionGroup(self)
-        position_group.setExclusive(True)
-        self.position_actions: dict[str, QAction] = {}
-        for key, label in (
-            ("bottom-center", "Bottom center"),
-            ("bottom-right", "Bottom right"),
-            ("bottom-left", "Bottom left"),
-            ("top-center", "Top center"),
-            ("top-right", "Top right"),
-            ("top-left", "Top left"),
-        ):
-            action = page_menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(key == "bottom-center")
-            action.triggered.connect(
-                lambda _checked=False, k=key: self._set_page_number_position(k))
-            position_group.addAction(action)
-            self.position_actions[key] = action
-        self.settings_menu.addSeparator()
-
         self.mode_actions: dict[str, QAction] = {}
         mode_menu = self.settings_menu.addMenu("Preview mode")
         mode_group = QActionGroup(self)
@@ -945,13 +919,7 @@ class MainWindow(QMainWindow):
         options = CleanOptions()
         for kind, action in self.option_actions.items():
             setattr(options, kind, action.isChecked())
-        options.page_numbers = self.page_number_action.isChecked()
-        options.page_number_position = self._page_number_position
         return options
-
-    def _set_page_number_position(self, position: str) -> None:
-        self._page_number_position = position
-        self._options_changed()
 
     def _set_doc_title(self, text: str) -> None:
         self._doc_title = text or ""

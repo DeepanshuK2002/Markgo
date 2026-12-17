@@ -30,42 +30,6 @@ def _text_tokens(path: Path) -> list[list[str]]:
         doc.close()
 
 
-def stamp_page_numbers(path: str | Path,
-                       position: str = "bottom-center") -> None:
-    """Write ``Page X of Y`` on every page of ``path`` (in place).
-
-    ``position`` is ``<top|bottom>-<left|center|right>``.
-    """
-    import pymupdf
-
-    path = _resolved(path)
-    tmp = path.with_name(path.stem + ".pageno.pdf")
-    doc = pymupdf.open(str(path))
-    try:
-        total = doc.page_count
-        for index, page in enumerate(doc):
-            text = f"Page {index + 1} of {total}"
-            rect = page.rect
-            fontsize = max(8.0, min(11.0, rect.height * 0.014))
-            width = pymupdf.get_text_length(
-                text, fontname="helv", fontsize=fontsize)
-            margin = 18
-            if position.endswith("left"):
-                x = margin
-            elif position.endswith("right"):
-                x = rect.width - margin - width
-            else:
-                x = (rect.width - width) / 2
-            y = (margin + fontsize if position.startswith("top")
-                 else rect.height - margin)
-            page.insert_text((x, y), text, fontname="helv",
-                             fontsize=fontsize, color=(0.45, 0.45, 0.45))
-        doc.save(str(tmp), garbage=3, deflate=True)
-    finally:
-        doc.close()
-    os.replace(tmp, path)
-
-
 def _is_subsequence(small: list[str], big: list[str]) -> bool:
     it = iter(big)
     return all(token in it for token in small)
@@ -193,9 +157,4 @@ def clean_pdf(
         ok, warnings = verify_output(src, dst)
         result.verified = ok
         result.warnings = warnings
-    if options.page_numbers and result.ok:
-        try:
-            stamp_page_numbers(dst, options.page_number_position)
-        except Exception as exc:
-            result.warnings.append(f"Page numbers skipped: {exc}")
     return result

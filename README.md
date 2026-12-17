@@ -32,11 +32,10 @@ dependency are bundled, so there is nothing to install.
 - Collapsible sidebar via the divider toggle; the toggle keeps a hover glow
 - Before/after comparison slider with a draggable divider, "Before"/"After"
   chips, continuous scrolling, wheel/pinch zoom (starts at 50 %) and a
-  "Page n of m" indicator
+  "Page n of m" caption under every page
 - Settings menu with everything secondary: output folder, removal categories
-  (headers and footers are separate), optional OCR text layer, **page numbers
-  with a position choice** (bottom/top × left/center/right, written as
-  "Page X of Y"), preview mode and zoom
+  (headers and footers are separate), optional OCR text layer, preview mode
+  and zoom
 - **Appearance: Dark, Light or System (auto)** - auto follows the OS scheme and
   is the default
 - **Check for updates** against the GitHub releases (only when you ask - the
@@ -78,7 +77,7 @@ Unsupported watermark types are reported rather than faked.
   rectangles over them.
 - After each file the output is verified: same page count and page sizes, and
   the extracted text must be an ordered subset of the original text (nothing
-  added, nothing reordered). Page numbers are stamped after verification.
+  added, nothing reordered).
 - Metadata (producer, dates, …) is preserved.
 - Large files are processed page by page with streaming libraries, so memory
   stays bounded.
@@ -130,7 +129,7 @@ pdfcleaner/
   core/
     stream.py              content-stream parsing helpers
     analysis.py            structural detection -> per-page plans
-    engine.py              executes plans, saves, verifies and stamps page numbers
+    engine.py              executes plans, saves and verifies
     imageutil.py           OpenCV banner heuristics
     preview.py             page rendering for the GUI
     ocr.py                 optional OCRmyPDF wrapper
@@ -154,4 +153,3 @@ markgo_release.spec        PyInstaller single-file release build
   image would remove the document).
 - Copyright and ownership markings are intentionally preserved.
 - OCR needs OCRmyPDF, Tesseract and Ghostscript installed separately.
-- Page numbers are optional and off by default.

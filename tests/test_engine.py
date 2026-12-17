@@ -224,23 +224,6 @@ def test_repeated_text_watermark_is_removed(tmp_path):
     assert any("Chapter" in " ".join(page) for page in after)
 
 
-def test_page_numbers_are_stamped(cleaned_sample, tmp_path):
-    src, _, _ = cleaned_sample
-    out = tmp_path / "numbered.pdf"
-    options = CleanOptions(page_numbers=True,
-                           page_number_position="bottom-center")
-    result = clean_pdf(src, out, options)
-    assert result.ok, result.error
-    doc = pymupdf.open(str(out))
-    try:
-        total = doc.page_count
-        assert total == 21
-        for index in (0, 10, total - 1):
-            assert f"Page {index + 1} of {total}" in doc[index].get_text()
-    finally:
-        doc.close()
-
-
 def test_hyperlinks_and_connected_text_are_optional(tmp_path):
     src = tmp_path / "link.pdf"
     doc = pymupdf.open()

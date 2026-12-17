@@ -850,7 +850,7 @@ class CompareSlider(QWidget):
         self._zoom = 0.5
         self._scroll = 0.0
         self._pad = 16
-        self._gap = 18
+        self._gap = 30
         self._bar_w = 8
         self.setMinimumSize(280, 220)
         self.setMouseTracking(True)
@@ -1003,6 +1003,20 @@ class CompareSlider(QWidget):
             painter.setClipRect(clip)
             painter.drawPixmap(draw_rect, self._after[index])
             painter.restore()
+
+        # page captions live below each page, never on the document itself
+        painter.setFont(_font(11, 500))
+        painter.setPen(QColor(theme.current_palette()["tertiary"]))
+        total = len(self._before)
+        for rect, index in rects:
+            if rect.y() + rect.height() + self._gap < top or rect.y() > bottom:
+                continue
+            caption = QRect(rect.x(), rect.y() + rect.height() + 2,
+                            rect.width(), self._gap - 6)
+            painter.drawText(
+                caption,
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                f"Page {index + 1} of {total}")
         painter.restore()
 
         if show_before and show_after:
