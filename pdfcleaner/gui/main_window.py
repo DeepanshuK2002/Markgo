@@ -430,13 +430,15 @@ class _ChromeButton(QToolButton):
     SIZE = 32
     ICON = 20
 
-    def __init__(self, icon_name: str, parent=None, glow_color: str = "#A1A1AA"):
+    def __init__(self, icon_name: str, parent=None, glow_color: str = "#A1A1AA",
+                 solid_hover: bool = False):
         super().__init__(parent)
         self.setObjectName("chromeBtn")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setIconSize(QSize(self.ICON, self.ICON))
         self._glow_color = QColor(glow_color)
+        self._solid_hover = solid_hover
         self._glow = 0.0
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(theme.MOTION["duration"])
@@ -473,15 +475,23 @@ class _ChromeButton(QToolButton):
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            base = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-            # Concentric translucent rounded rects approximate a soft halo
-            # without blur, and stay fully inside the widget (no clipping).
-            for grow, alpha in ((2.0, 0.05), (1.0, 0.08), (0.0, 0.13)):
-                rect = base.adjusted(-grow, -grow, grow, grow)
+            if self._solid_hover:
+                # Native-style filled hover: the glyph itself is untouched.
                 color = QColor(self._glow_color)
-                color.setAlphaF(alpha * self._glow)
+                color.setAlphaF(0.90 * self._glow)
                 painter.setBrush(color)
-                painter.drawRoundedRect(rect, 8, 8)
+                painter.drawRoundedRect(
+                    QRectF(self.rect()).adjusted(2, 2, -2, -2), 8, 8)
+            else:
+                base = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+                # Concentric translucent rounded rects approximate a soft
+                # halo without blur, fully inside the widget (no clipping).
+                for grow, alpha in ((2.0, 0.05), (1.0, 0.08), (0.0, 0.13)):
+                    rect = base.adjusted(-grow, -grow, grow, grow)
+                    color = QColor(self._glow_color)
+                    color.setAlphaF(alpha * self._glow)
+                    painter.setBrush(color)
+                    painter.drawRoundedRect(rect, 8, 8)
             painter.end()
         super().paintEvent(event)
 
@@ -766,7 +776,8 @@ class MainWindow(QMainWindow):
         self._max_btn.clicked.connect(self._toggle_maximized)
         bar.addWidget(self._max_btn)
 
-        self._close_btn = _ChromeButton("close.svg", glow_color="#EF4444")
+        self._close_btn = _ChromeButton(
+            "close.svg", glow_color="#EF4444", solid_hover=True)
         self._close_btn.clicked.connect(self.close)
         bar.addWidget(self._close_btn)
         return header
