@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from pdfcleaner.gui.main_window import MainWindow
-from pdfcleaner.gui.theme import asset_path, load_fonts
+from pdfcleaner.gui.theme import app_icon, load_fonts
 
 
 def _set_windows_app_id() -> None:
@@ -30,11 +29,7 @@ def main() -> int:
     app.setOrganizationName("PDFCleaner")
     app.setStyle("Fusion")
     load_fonts()
-    for name in ("app.ico", "app.png"):
-        logo = asset_path("assets", "icons", name)
-        if logo.exists():
-            app.setWindowIcon(QIcon(str(logo)))
-            break
+    app.setWindowIcon(app_icon())
     window = MainWindow()
     window.show()
     return app.exec()

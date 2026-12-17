@@ -266,14 +266,14 @@ class _MarqueeText(QWidget):
 
     HEIGHT = 24
     GAP = 36
-    SPEED = 1.5
+    SPEED = 1.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._text = ""
         self._offset = 0.0
         self._timer = QTimer(self)
-        self._timer.setInterval(20)
+        self._timer.setInterval(25)
         self._timer.timeout.connect(self._advance)
         self.setFixedHeight(self.HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -283,15 +283,23 @@ class _MarqueeText(QWidget):
         self._offset = 0.0
         self.update()
 
-    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+    def start_marquee(self) -> None:
         if self._text_width() > self._available():
             self._timer.start()
-        super().enterEvent(event)
 
-    def leaveEvent(self, event) -> None:  # noqa: N802
+    def stop_marquee(self) -> None:
+        if not self._timer.isActive():
+            return
         self._timer.stop()
         self._offset = 0.0
         self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self.start_marquee()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.stop_marquee()
         super().leaveEvent(event)
 
     def _font(self):
@@ -584,11 +592,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Markgo")
-        for _name in ("app.ico", "app.png"):
-            _logo = theme.asset_path("assets", "icons", _name)
-            if _logo.exists():
-                self.setWindowIcon(QIcon(str(_logo)))
-                break
+        self.setWindowIcon(theme.app_icon())
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self.resize(1280, 760)
         self.setMinimumSize(980, 640)
@@ -825,6 +829,7 @@ class MainWindow(QMainWindow):
             self.settings_menu.windowFlags()
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint)
+        self.settings_menu.installEventFilter(self)
 
         self.output_row = _MarqueeText()
         output_row_action = QWidgetAction(self.settings_menu)
@@ -1537,6 +1542,17 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt naming
         if obj is self._splitter and event.type() == QEvent.Type.Resize:
             self._position_divider_button()
+        if obj is self.settings_menu and hasattr(self, "output_row"):
+            kind = event.type()
+            if kind == QEvent.Type.MouseMove:
+                inside = self.output_row.geometry().contains(
+                    event.position().toPoint())
+                if inside:
+                    self.output_row.start_marquee()
+                else:
+                    self.output_row.stop_marquee()
+            elif kind in (QEvent.Type.Leave, QEvent.Type.Hide):
+                self.output_row.stop_marquee()
         return super().eventFilter(obj, event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming

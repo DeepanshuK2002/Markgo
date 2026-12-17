@@ -12,8 +12,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from PySide6.QtCore import QEasingCurve, QSize
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette
 
 # --------------------------------------------------------------------------
 # Tokens
@@ -136,6 +136,24 @@ def asset_path(*parts: str) -> Path:
     """Locate a bundled asset both in the source tree and in the frozen app."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
     return base.joinpath(*parts)
+
+
+def app_icon() -> QIcon:
+    """Application icon from PNG frames.
+
+    The frozen app does not always ship Qt's ICO image plugin, so the
+    multi-size PNG frames are used instead (PNG is built into Qt).
+    """
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        path = asset_path("assets", "icons", f"app-{size}.png")
+        if path.exists():
+            icon.addFile(str(path), QSize(size, size))
+    if icon.isNull():
+        fallback = asset_path("assets", "icons", "app.png")
+        if fallback.exists():
+            icon.addFile(str(fallback))
+    return icon
 
 
 def _register_font(name: str) -> str | None:
