@@ -221,11 +221,11 @@ def stylesheet(dark: bool = False) -> str:
         font-family: "{family}";
         font-size: {TYPE['body']}px;
     }}
-    QMainWindow, QDialog, #pageRoot {{
-        background: {p['page']};
-    }}
+    QMainWindow {{ background: transparent; }}
+    QDialog, #pageRoot {{ background: {p['page']}; }}
     QWidget#pageRoot {{
         border: 1px solid {p['border']};
+        border-radius: 10px;
     }}
     QScrollArea, QScrollArea > QWidget > QWidget {{
         background: transparent;
@@ -233,7 +233,7 @@ def stylesheet(dark: bool = False) -> str:
     }}
 
     /* ---- title bar ------------------------------------------------------ */
-    QWidget#titleBar {{ background: {p['page']}; }}
+    QWidget#titleBar {{ background: transparent; }}
     QLabel#appName {{
         font-size: 15px;
         font-weight: 600;
@@ -265,7 +265,10 @@ def stylesheet(dark: bool = False) -> str:
     QToolButton#chromeBtn::menu-indicator {{ width: 0; height: 0; }}
 
     /* ---- sidebar -------------------------------------------------------- */
-    QWidget#sidePanel {{ background: {p['sidebar']}; }}
+    QWidget#sidePanel {{
+        background: {p['sidebar']};
+        border-bottom-right-radius: 9px;
+    }}
     QLabel#dropTitle {{
         font-size: 16px;
         font-weight: 500;

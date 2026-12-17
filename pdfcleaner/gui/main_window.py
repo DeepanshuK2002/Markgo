@@ -601,6 +601,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Markgo")
         self.setWindowIcon(theme.app_icon())
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.resize(1280, 760)
         self.setMinimumSize(980, 640)
         self.setAcceptDrops(True)
