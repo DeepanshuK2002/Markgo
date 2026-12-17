@@ -686,7 +686,7 @@ class FileList(QWidget):
         output = str(item.get("output") or "")
         download_ready = bool(output) and Path(output).exists()
         menu = _RowMenu(self, download_enabled=download_ready,
-                        selected=row in self._selected)
+                        selected=self._selection_mode and row in self._selected)
         menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
         menu.openFolderRequested.connect(
             lambda: self.openFolderRequested.emit(row))
@@ -852,13 +852,20 @@ class FileList(QWidget):
         if self._dots_rect(top).contains(pos):
             self._show_row_menu(row, pos)
             return
-        if self._selection_mode:
-            # selection mode: clicks accumulate instead of replacing
-            self._select_more(row)
-            return
         modifiers = event.modifiers()
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        if self._selection_mode:
+            # selection mode: clicks accumulate instead of replacing
+            if shift:
+                start, end = sorted((self._anchor, row))
+                self._selected |= set(range(start, end + 1))
+                self._anchor = row
+                self.update()
+                self.selectionChanged.emit()
+            else:
+                self._select_more(row)
+            return
         if shift:
             start, end = sorted((self._anchor, row))
             self._selected = set(range(start, end + 1))
