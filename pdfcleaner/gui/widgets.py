@@ -346,6 +346,19 @@ class Push3DButton(QPushButton):
 # File queue
 # --------------------------------------------------------------------------
 
+def _tinted(pix: QPixmap, color: str) -> QPixmap:
+    """Recolour a monochrome pixmap by replacing its opaque pixels."""
+    out = QPixmap(pix.size())
+    out.setDevicePixelRatio(pix.devicePixelRatio())
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    painter.drawPixmap(0, 0, pix)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(out.rect(), QColor(color))
+    painter.end()
+    return out
+
+
 class _RowMenuItem(QWidget):
     """One clickable line of the row overflow menu."""
 
@@ -474,6 +487,7 @@ class FileList(QWidget):
         self._selected: set[int] = set()
         self._anchor = 0
         self._hover = -1
+        self._hover_delete = False
         self._selection_mode = False
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -617,11 +631,14 @@ class FileList(QWidget):
             return
         self._draw_checkbox(painter, self._header_check_rect(),
                             self._all_selected())
-        pix = QIcon(str(theme.asset_path(
-            "assets", "icons", "trash.svg"))).pixmap(14, 14)
+        p = theme.current_palette()
+        color = p["red"] if self._hover_delete else p["secondary"]
+        pix = _tinted(
+            QIcon(str(theme.asset_path("assets", "icons", "trash.svg"))
+                  ).pixmap(14, 14), color)
         hit = self._header_delete_rect()
         painter.drawPixmap(hit.center().x() - pix.width() // 2,
-                           hit.center().y() - pix.height() // 2, pix)
+                           hit.center().y() - pix.height() // 2 + 1, pix)
 
     def _paint_row_actions(self, painter: QPainter, index: int, top: int) -> None:
         p = theme.current_palette()
@@ -785,16 +802,24 @@ class FileList(QWidget):
 
     # ------------------------------------------------------------ input
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        y = int(event.position().y())
-        self.setToolTip(self._tooltip_at(y))
-        row = self._row_at(y)
+        pos = event.position().toPoint()
+        self.setToolTip(self._tooltip_at(pos.y()))
+        row = self._row_at(pos.y())
         if row != self._hover:
             self._hover = row
+            self.update()
+        hover_delete = (self._selection_mode
+                        and self._header_delete_rect().contains(pos))
+        if hover_delete != self._hover_delete:
+            self._hover_delete = hover_delete
             self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         if self._hover != -1:
             self._hover = -1
+            self.update()
+        if self._hover_delete:
+            self._hover_delete = False
             self.update()
         super().leaveEvent(event)
 
