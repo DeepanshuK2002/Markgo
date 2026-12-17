@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
-    Qt, QEvent, QThread, QTimer, QSize, QUrl, QVariantAnimation, QRectF,
+    Qt, QEvent, QThread, QTimer, QSize, QUrl, QVariantAnimation, QRect, QRectF,
     QPoint, QSettings, QStandardPaths, Signal,
 )
 from PySide6.QtGui import (
@@ -261,81 +261,81 @@ class _MenuTickRow(QWidget):
         painter.end()
 
 
-class _MarqueeText(QWidget):
-    """Menu row text that marquees on hover when it does not fit."""
+class _OutputPathRow(QWidget):
+    """Menu row that shows the full output path, wrapped across lines."""
 
-    HEIGHT = 28
-    GAP = 32
+    PAD_X = 10
+    LINE_H = 14
+    FONT_PX = 10
+    MAX_LINES = 4
 
-    def __init__(self, text: str = "", parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._text = text
-        self._offset = 0.0
-        self._timer = QTimer(self)
-        self._timer.setInterval(25)
-        self._timer.timeout.connect(self._advance)
-        self.setFixedHeight(self.HEIGHT)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._text = ""
+        self._lines: list[str] = []
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setFixedHeight(self.LINE_H + 8)
 
     def set_text(self, text: str) -> None:
         self._text = text or ""
-        self._offset = 0.0
+        self._reflow()
         self.update()
+
+    def _font(self):
+        return theme.mono_font(self.FONT_PX)
+
+    def _reflow(self) -> None:
+        # the row is laid out to the menu's content width (~192 px)
+        width = 192 - 2 * self.PAD_X
+        metrics = QFontMetrics(self._font())
+        # allow wrapping after path separators and spaces
+        chunks, token = [], ""
+        for char in self._text:
+            token += char
+            if char in "\\/ ":
+                chunks.append(token)
+                token = ""
+        if token:
+            chunks.append(token)
+        lines, line = [], ""
+        for chunk in chunks:
+            candidate = line + chunk
+            if line and metrics.horizontalAdvance(candidate) > width:
+                lines.append(line)
+                line = chunk
+            else:
+                line = candidate
+        if line:
+            lines.append(line)
+        final: list[str] = []
+        for line in lines:
+            while metrics.horizontalAdvance(line) > width and len(line) > 1:
+                cut = len(line)
+                while cut > 1 and metrics.horizontalAdvance(line[:cut]) > width:
+                    cut -= 1
+                final.append(line[:cut])
+                line = line[cut:]
+            final.append(line)
+        if len(final) > self.MAX_LINES:
+            final = final[:self.MAX_LINES]
+            final[-1] = final[-1][:-1] + "…"
+        self._lines = final or [self._text]
+        self.setFixedHeight(len(self._lines) * self.LINE_H + 8)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
-        return QSize(170, self.HEIGHT)
-
-    def _metrics(self) -> QFontMetrics:
-        return QFontMetrics(theme.base_font(True))
-
-    def _text_width(self) -> int:
-        return self._metrics().horizontalAdvance(self._text)
-
-    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        if self._text_width() > self.width() - 20:
-            self._timer.start()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._timer.stop()
-        self._offset = 0.0
-        self.update()
-        super().leaveEvent(event)
-
-    def hideEvent(self, event) -> None:  # noqa: N802
-        self._timer.stop()
-        self._offset = 0.0
-        super().hideEvent(event)
-
-    def _advance(self) -> None:
-        self._offset += 1.5
-        span = self._text_width() + self.GAP
-        if span > 0 and self._offset >= span:
-            self._offset -= span  # seamless wrap: the second copy takes over
-        self.update()
+        return QSize(170, self.height())
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = theme.current_palette()
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        font = theme.base_font(True)
-        painter.setFont(font)
-        painter.setPen(QColor(p["tertiary"]))
-        rect = self.rect().adjusted(10, 0, -10, 0)
-        painter.setClipRect(rect)
-        flags = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-        if self._timer.isActive():
-            # two copies spaced by GAP make the scroll loop seamlessly
-            width = self._text_width()
-            painter.drawText(rect.translated(-int(self._offset), 0), flags,
-                             self._text)
+        painter.setFont(self._font())
+        painter.setPen(QColor(p["secondary"]))
+        y = 4
+        for line in self._lines:
             painter.drawText(
-                rect.translated(int(width + self.GAP - self._offset), 0),
-                flags, self._text)
-        else:
-            text = QFontMetrics(font).elidedText(
-                self._text, Qt.TextElideMode.ElideRight, rect.width())
-            painter.drawText(rect, flags, text)
+                QRect(self.PAD_X, y, self.width() - 2 * self.PAD_X, self.LINE_H),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, line)
+            y += self.LINE_H
         painter.end()
 
 
@@ -820,7 +820,7 @@ class MainWindow(QMainWindow):
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint)
 
-        self.output_row = _MarqueeText("No output folder")
+        self.output_row = _OutputPathRow()
         output_row_action = QWidgetAction(self.settings_menu)
         output_row_action.setDefaultWidget(self.output_row)
         self.settings_menu.addAction(output_row_action)

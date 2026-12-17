@@ -322,3 +322,18 @@ def test_ownership_notice_is_never_removed(tmp_path):
     out = tmp_path / "owner_clean.pdf"
     clean_pdf(src, out)
     assert "Example Publisher" in " ".join(_text(out)[0])
+
+
+def test_page_numbers_are_stamped(cleaned_sample, tmp_path):
+    src, _, _ = cleaned_sample
+    out = tmp_path / "numbered.pdf"
+    options = CleanOptions(page_numbers=True, page_number_format="ratio")
+    result = clean_pdf(src, out, options)
+    assert result.ok, result.error
+    doc = pymupdf.open(str(out))
+    try:
+        total = doc.page_count
+        assert f"1/{total}" in doc[0].get_text()
+        assert f"{total}/{total}" in doc[total - 1].get_text()
+    finally:
+        doc.close()
