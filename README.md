@@ -1,10 +1,10 @@
 <p align="center"><img src="assets/icons/app-256.png" width="112" alt="Markgo app icon"></p>
 
-# Markgo
+<h1 align="center">Markgo</h1>
 
-**Version 0.02** - offline Windows desktop app for removing watermarks and
+<p align="center"><strong>Version 0.02</strong> - offline Windows desktop app for removing watermarks and
 overlays from PDFs you own, with a before/after preview, batch queue and
-optional OCR.
+optional OCR.</p>
 
 ![Markgo, dark theme](docs/gui_dark.png)
 
