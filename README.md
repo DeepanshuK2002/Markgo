@@ -39,6 +39,9 @@ dependency are bundled, so there is nothing to install.
   "Page X of Y"), preview mode and zoom
 - **Appearance: Dark, Light or System (auto)** - auto follows the OS scheme and
   is the default
+- **Check for updates** against the GitHub releases (only when you ask - the
+  app stays offline otherwise) and an **About** popup linking the repository
+  and the creator's GitHub profile
 - Batch processing with per-file status; one failure never stops the batch.
   When it finishes, the button becomes a green **Download PDFs** shortcut to the
   output folder

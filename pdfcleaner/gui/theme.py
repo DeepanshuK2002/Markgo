@@ -255,11 +255,12 @@ def stylesheet(dark: bool = False) -> str:
     }}
     QLabel#sideWarning {{
         color: {p['amber']};
-        border: 1px solid {p['quaternary']};
-        border-radius: 8px;
-        padding: 10px 12px;
         font-size: 13px;
         font-weight: 500;
+    }}
+    QLabel#aboutTitle {{
+        font-size: 20px;
+        font-weight: 600;
     }}
     QLabel#hint {{
         color: {p['tertiary']};

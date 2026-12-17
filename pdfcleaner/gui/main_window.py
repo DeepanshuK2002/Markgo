@@ -16,12 +16,13 @@ from PySide6.QtGui import (
     QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QCursor,
 )
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
-    QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
-    QSplitter, QSplitterHandle, QToolButton, QToolTip, QVBoxLayout, QWidget,
-    QWidgetAction,
+    QApplication, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect,
+    QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar,
+    QPushButton, QSplitter, QSplitterHandle, QToolButton, QToolTip,
+    QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from .. import __version__
 from ..core.analysis import analyze_pdf
 from ..core.batch import BatchProcessor, BatchReport, Job
 from ..core.engine import clean_pdf
@@ -85,6 +86,36 @@ class PreviewWorker(QThread):
             self.ready.emit(self.token, "", analysis, before, after)
         except Exception as exc:  # pragma: no cover - defensive
             self.ready.emit(self.token, str(exc), None, None, None)
+
+
+class UpdateWorker(QThread):
+    """Fetches the latest GitHub release without blocking the UI."""
+
+    ready = Signal(str, str, str)   # tag, name, html url
+    failed = Signal()
+
+    def run(self) -> None:  # noqa: D401 - Qt entry point
+        import json
+        import urllib.request
+
+        try:
+            request = urllib.request.Request(
+                "https://api.github.com/repos/DeepanshuK2002/Markgo/releases/latest",
+                headers={"User-Agent": "Markgo",
+                         "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(request, timeout=8) as response:
+                data = json.load(response)
+            tag = str(data.get("tag_name", ""))
+            self.ready.emit(tag, str(data.get("name") or tag),
+                            str(data.get("html_url", "")))
+        except Exception:
+            self.failed.emit()
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    import re
+
+    return tuple(int(part) for part in re.findall(r"\d+", text)) or (0,)
 
 
 class BatchWorker(QThread):
@@ -234,13 +265,14 @@ class _MarqueeText(QWidget):
     """Menu row text that marquees on hover when it does not fit."""
 
     HEIGHT = 28
+    GAP = 32
 
     def __init__(self, text: str = "", parent=None):
         super().__init__(parent)
         self._text = text
         self._offset = 0.0
         self._timer = QTimer(self)
-        self._timer.setInterval(30)
+        self._timer.setInterval(25)
         self._timer.timeout.connect(self._advance)
         self.setFixedHeight(self.HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -253,8 +285,11 @@ class _MarqueeText(QWidget):
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
         return QSize(170, self.HEIGHT)
 
+    def _metrics(self) -> QFontMetrics:
+        return QFontMetrics(theme.base_font(True))
+
     def _text_width(self) -> int:
-        return QFontMetrics(theme.base_font(True)).horizontalAdvance(self._text)
+        return self._metrics().horizontalAdvance(self._text)
 
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
         if self._text_width() > self.width() - 20:
@@ -267,24 +302,93 @@ class _MarqueeText(QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        self._offset = 0.0
+        super().hideEvent(event)
+
     def _advance(self) -> None:
-        self._offset += 1.0
-        if self._offset > self._text_width() + 24:
-            self._offset = 0.0
+        self._offset += 1.5
+        span = self._text_width() + self.GAP
+        if span > 0 and self._offset >= span:
+            self._offset -= span  # seamless wrap: the second copy takes over
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = theme.current_palette()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        painter.setFont(theme.base_font(True))
+        font = theme.base_font(True)
+        painter.setFont(font)
         painter.setPen(QColor(p["tertiary"]))
         rect = self.rect().adjusted(10, 0, -10, 0)
         painter.setClipRect(rect)
-        painter.drawText(
-            rect.translated(-self._offset, 0),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
+        flags = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        if self._timer.isActive():
+            # two copies spaced by GAP make the scroll loop seamlessly
+            width = self._text_width()
+            painter.drawText(rect.translated(-int(self._offset), 0), flags,
+                             self._text)
+            painter.drawText(
+                rect.translated(int(width + self.GAP - self._offset), 0),
+                flags, self._text)
+        else:
+            text = QFontMetrics(font).elidedText(
+                self._text, Qt.TextElideMode.ElideRight, rect.width())
+            painter.drawText(rect, flags, text)
         painter.end()
+
+
+class _AboutDialog(QDialog):
+    """About popup: app info, repository and creator profile links."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("About Markgo")
+        self.setModal(True)
+        self.setMinimumWidth(340)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 20)
+        layout.setSpacing(10)
+
+        logo = QLabel()
+        logo_pix = QIcon(str(theme.asset_path(
+            "assets", "icons", "app.png"))).pixmap(44, 44)
+        if not logo_pix.isNull():
+            logo.setPixmap(logo_pix)
+        layout.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        title = QLabel("Markgo")
+        title.setObjectName("aboutTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title)
+
+        version = QLabel(f"Version {__version__}")
+        version.setObjectName("hint")
+        version.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(version)
+
+        description = QLabel(
+            "Offline watermark cleaner for PDFs you own.\n"
+            "Structural removal, before/after preview and batch processing.")
+        description.setObjectName("hint")
+        description.setWordWrap(True)
+        description.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(description)
+
+        for text, url in (
+            ("GitHub repository", "https://github.com/DeepanshuK2002/Markgo"),
+            ("Creator: @DeepanshuK2002", "https://github.com/DeepanshuK2002"),
+        ):
+            button = QPushButton(text)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(
+                lambda _checked=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            layout.addWidget(button)
+
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        layout.addWidget(close_btn)
 
 
 class _SidebarHandle(QSplitterHandle):
@@ -470,6 +574,7 @@ class MainWindow(QMainWindow):
         self._preview_token = 0
         self._preview_worker: Optional[PreviewWorker] = None
         self._batch_worker: Optional[BatchWorker] = None
+        self._update_worker: Optional[UpdateWorker] = None
         self._jobs: list[Job] = []
 
         self._build_ui()
@@ -779,6 +884,12 @@ class MainWindow(QMainWindow):
             appearance_group.addAction(action)
             self.theme_actions[key] = action
 
+        self.settings_menu.addSeparator()
+        self.check_updates_action = self.settings_menu.addAction("Check for updates")
+        self.check_updates_action.triggered.connect(self._check_updates)
+        self.about_action = self.settings_menu.addAction("About Markgo")
+        self.about_action.triggered.connect(self._show_about)
+
         self.sidebar_action = QAction("Show sidebar", self)
         self.sidebar_action.setCheckable(True)
         self.sidebar_action.setChecked(True)
@@ -1067,18 +1178,26 @@ class MainWindow(QMainWindow):
         label = self.warning_label
         label.setText(text)
         label.setVisible(True)
-        effect = label.graphicsEffect()
-        if not isinstance(effect, QGraphicsOpacityEffect):
-            effect = QGraphicsOpacityEffect(label)
-            label.setGraphicsEffect(effect)
         if self._warning_anim is not None:
             self._warning_anim.stop()
+        effect = QGraphicsOpacityEffect(label)
+        effect.setOpacity(0.0)
+        label.setGraphicsEffect(effect)
         anim = QVariantAnimation(self)
         anim.setDuration(theme.MOTION["duration"])
-        anim.setStartValue(effect.opacity())
+        anim.setEasingCurve(theme.MOTION["easing"])
+        anim.setStartValue(0.0)
         anim.setEndValue(1.0)
         anim.valueChanged.connect(
             lambda value: effect.setOpacity(float(value)))
+
+        def _crisp() -> None:
+            # Drop the effect once static - compositing text through an
+            # opacity effect leaves it slightly blurred.
+            if label.graphicsEffect() is effect:
+                label.setGraphicsEffect(None)
+
+        anim.finished.connect(_crisp)
         self._warning_anim = anim
         anim.start()
         self._warning_timer.start(7000)
@@ -1088,21 +1207,61 @@ class MainWindow(QMainWindow):
         label = getattr(self, "warning_label", None)
         if label is None or not label.isVisible():
             return
-        effect = label.graphicsEffect()
-        if not isinstance(effect, QGraphicsOpacityEffect):
-            label.setVisible(False)
-            return
         if self._warning_anim is not None:
             self._warning_anim.stop()
+        effect = QGraphicsOpacityEffect(label)
+        effect.setOpacity(1.0)
+        label.setGraphicsEffect(effect)
         anim = QVariantAnimation(self)
         anim.setDuration(theme.MOTION["duration_fast"])
-        anim.setStartValue(effect.opacity())
+        anim.setStartValue(1.0)
         anim.setEndValue(0.0)
         anim.valueChanged.connect(
             lambda value: effect.setOpacity(float(value)))
-        anim.finished.connect(label.hide)
+
+        def _done() -> None:
+            label.hide()
+            label.setGraphicsEffect(None)
+
+        anim.finished.connect(_done)
         self._warning_anim = anim
         anim.start()
+
+    # ------------------------------------------------------- updates/about
+    def _check_updates(self) -> None:
+        if self._update_worker is not None:
+            return
+        worker = UpdateWorker(self)
+        worker.ready.connect(self._update_ready)
+        worker.failed.connect(self._update_failed)
+        worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(self._update_done)
+        self._update_worker = worker
+        worker.start()
+
+    def _update_done(self) -> None:
+        self._update_worker = None
+
+    def _update_ready(self, tag: str, name: str, url: str) -> None:
+        if _version_tuple(tag) > _version_tuple(__version__):
+            box = QMessageBox(self)
+            box.setWindowTitle("Update available")
+            box.setText(f"{name or tag} is available.")
+            box.setInformativeText(f"You are running Markgo {__version__}.")
+            open_btn = box.addButton(
+                "Open release", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is open_btn and url:
+                QDesktopServices.openUrl(QUrl(url))
+        else:
+            self._show_warning("Markgo is up to date.")
+
+    def _update_failed(self) -> None:
+        self._show_warning("Could not check for updates.")
+
+    def _show_about(self) -> None:
+        _AboutDialog(self).exec()
 
     # ------------------------------------------------------------- preview
     def _selection_changed(self) -> None:
