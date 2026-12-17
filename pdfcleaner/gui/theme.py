@@ -239,7 +239,8 @@ def stylesheet(dark: bool = False) -> str:
         padding: 0;
     }}
     QToolButton#chromeBtn:hover {{ background: transparent; }}
-    QToolButton#chromeBtn:focus {{ border: 1px solid {p['focus']}; }}
+    QToolButton#chromeBtn:focus {{ border: 1px solid transparent; }}
+    QToolButton#chromeBtn:pressed {{ border: 1px solid {p['focus']}; }}
     QToolButton#chromeBtn::menu-indicator {{ width: 0; height: 0; }}
 
     /* ---- sidebar -------------------------------------------------------- */
@@ -316,7 +317,7 @@ def stylesheet(dark: bool = False) -> str:
         padding: 4px;
     }}
     QMenu::item {{
-        padding: 6px 24px 6px 10px;
+        padding: 6px 18px 6px 10px;
         border-radius: 4px;
         color: {p['primary']};
         font-size: {TYPE['body']}px;

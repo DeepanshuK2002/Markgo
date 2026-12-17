@@ -13,7 +13,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction, QActionGroup, QColor, QDesktopServices, QFontMetrics, QIcon,
-    QKeySequence, QPainter, QPen, QPixmap, QCursor,
+    QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QCursor,
 )
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
@@ -172,8 +172,6 @@ class _MenuTickRow(QWidget):
         self._text = text
         self._checked = False
         self._hover = False
-        self._tick = QPixmap(
-            str(theme.asset_path("assets", "icons", "check.svg")))
         self.setFixedHeight(self.HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -216,12 +214,76 @@ class _MenuTickRow(QWidget):
         painter.drawText(
             self.rect().adjusted(10, 0, -10, 0),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
-        if self._checked and not self._tick.isNull():
-            tick = self._tick.scaled(
-                14, 14, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap(self.width() - 10 - tick.width(),
-                               (self.height() - tick.height()) // 2, tick)
+        if self._checked:
+            pen = QPen(QColor(p["primary"]), 2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            x = self.width() - 12 - 16
+            y = (self.height() - 16) // 2
+            tick = QPainterPath()
+            tick.moveTo(x + 3, y + 8.5)
+            tick.lineTo(x + 6.5, y + 12)
+            tick.lineTo(x + 13, y + 4.5)
+            painter.drawPath(tick)
+        painter.end()
+
+
+class _MarqueeText(QWidget):
+    """Menu row text that marquees on hover when it does not fit."""
+
+    HEIGHT = 28
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._offset = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(30)
+        self._timer.timeout.connect(self._advance)
+        self.setFixedHeight(self.HEIGHT)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def set_text(self, text: str) -> None:
+        self._text = text or ""
+        self._offset = 0.0
+        self.update()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        return QSize(170, self.HEIGHT)
+
+    def _text_width(self) -> int:
+        return QFontMetrics(theme.base_font(True)).horizontalAdvance(self._text)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if self._text_width() > self.width() - 20:
+            self._timer.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        self._offset = 0.0
+        self.update()
+        super().leaveEvent(event)
+
+    def _advance(self) -> None:
+        self._offset += 1.0
+        if self._offset > self._text_width() + 24:
+            self._offset = 0.0
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme.current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter.setFont(theme.base_font(True))
+        painter.setPen(QColor(p["tertiary"]))
+        rect = self.rect().adjusted(10, 0, -10, 0)
+        painter.setClipRect(rect)
+        painter.drawText(
+            rect.translated(-self._offset, 0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
         painter.end()
 
 
@@ -612,8 +674,10 @@ class MainWindow(QMainWindow):
         self.settings_menu = QMenu(self)
         self.settings_menu.setObjectName("settingsMenu")
 
-        self.output_info_action = self.settings_menu.addAction("No output folder")
-        self.output_info_action.setEnabled(False)
+        self.output_row = _MarqueeText("No output folder")
+        output_row_action = QWidgetAction(self.settings_menu)
+        output_row_action.setDefaultWidget(self.output_row)
+        self.settings_menu.addAction(output_row_action)
         self.output_action = self.settings_menu.addAction("Choose output folder…")
         self.output_action.triggered.connect(self._choose_output)
         self.open_output_action = self.settings_menu.addAction("Open output folder")
@@ -797,10 +861,10 @@ class MainWindow(QMainWindow):
 
     def _update_output_actions(self) -> None:
         if self._output_dir:
-            self.output_info_action.setText(f"Saving to: {self._output_dir}")
+            self.output_row.set_text(f"Saving to: {self._output_dir}")
             self.open_output_action.setEnabled(self._output_dir.exists())
         else:
-            self.output_info_action.setText("No output folder chosen")
+            self.output_row.set_text("No output folder chosen")
             self.open_output_action.setEnabled(False)
 
     def _toggle_sidebar(self) -> None:
