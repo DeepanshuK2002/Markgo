@@ -1,6 +1,7 @@
 """Reusable widgets: drop area, file queue and the before/after comparison."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
@@ -354,12 +355,19 @@ class _RowMenuItem(QWidget):
         self._text = text
         self._color = color
         self._hover = False
+        self._enabled = True
         self.setFixedHeight(28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if enabled
+                       else Qt.CursorShape.ArrowCursor)
+        self.update()
+
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        self._hover = True
+        self._hover = self._enabled
         self.update()
         super().enterEvent(event)
 
@@ -369,7 +377,7 @@ class _RowMenuItem(QWidget):
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and self._enabled:
             self.triggered.emit()
         super().mouseReleaseEvent(event)
 
@@ -381,7 +389,10 @@ class _RowMenuItem(QWidget):
             painter.setBrush(QColor(theme.current_palette()["hover"]))
             painter.drawRoundedRect(self.rect(), 4, 4)
         painter.setFont(_font(13))
-        painter.setPen(QColor(self._color))
+        color = QColor(self._color)
+        if not self._enabled:
+            color.setAlphaF(0.35)
+        painter.setPen(color)
         painter.drawText(
             self.rect().adjusted(10, 0, -10, 0),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
@@ -389,15 +400,16 @@ class _RowMenuItem(QWidget):
 
 
 class _RowMenu(QWidget):
-    """Row overflow popup: Remove (red), Open in folder, Select."""
+    """Row overflow popup: Remove (red), Open in folder, Open download folder, Select."""
 
     removeRequested = Signal()
     openFolderRequested = Signal()
+    openDownloadRequested = Signal()
     selectRequested = Signal()
 
     WIDTH = 180
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, download_enabled: bool = False):
         super().__init__(
             parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint)
@@ -407,13 +419,16 @@ class _RowMenu(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(0)
-        for text, color, signal in (
-            ("Remove", theme.current_palette()["red"], self.removeRequested),
-            ("Open in folder", theme.current_palette()["primary"],
-             self.openFolderRequested),
-            ("Select", theme.current_palette()["primary"], self.selectRequested),
+        p = theme.current_palette()
+        for text, color, signal, enabled in (
+            ("Remove", p["red"], self.removeRequested, True),
+            ("Open in folder", p["primary"], self.openFolderRequested, True),
+            ("Open download folder", p["primary"],
+             self.openDownloadRequested, download_enabled),
+            ("Select", p["primary"], self.selectRequested, True),
         ):
             item = _RowMenuItem(text, color)
+            item.set_enabled(enabled)
             item.triggered.connect(signal)
             item.triggered.connect(self.close)
             layout.addWidget(item)
@@ -443,6 +458,7 @@ class FileList(QWidget):
     selectionChanged = Signal()
     removeRequested = Signal(list)
     openFolderRequested = Signal(int)
+    openDownloadRequested = Signal(int)
     deleteAllRequested = Signal()
     HEADER_H = 36
     ROW_H = 40
@@ -637,10 +653,15 @@ class FileList(QWidget):
         self.selectionChanged.emit()
 
     def _show_row_menu(self, row: int, pos: QPoint) -> None:
-        menu = _RowMenu(self)
+        item = self._items[row] if 0 <= row < len(self._items) else {}
+        output = str(item.get("output") or "")
+        download_ready = bool(output) and Path(output).exists()
+        menu = _RowMenu(self, download_enabled=download_ready)
         menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
         menu.openFolderRequested.connect(
             lambda: self.openFolderRequested.emit(row))
+        menu.openDownloadRequested.connect(
+            lambda: self.openDownloadRequested.emit(row))
         menu.selectRequested.connect(lambda: self._select_more(row))
         x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
         menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))

@@ -638,6 +638,7 @@ class MainWindow(QMainWindow):
         self.file_list.selectionChanged.connect(self._selection_changed)
         self.file_list.removeRequested.connect(self._remove_rows)
         self.file_list.openFolderRequested.connect(self._open_in_folder)
+        self.file_list.openDownloadRequested.connect(self._open_download_folder)
         self.file_list.deleteAllRequested.connect(self._delete_all)
         side_layout.addWidget(self.file_list)
         side_layout.addStretch(1)
@@ -1170,6 +1171,16 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(
                 QUrl.fromLocalFile(str(self._paths[row].parent)))
 
+    def _open_download_folder(self, row: int) -> None:
+        details = self.file_list.details(row)
+        output = str(details.get("output") or "")
+        if output and Path(output).exists():
+            QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(Path(output).parent)))
+        else:
+            self._show_warning(
+                "The cleaned file is not in the output folder yet.")
+
     def _options_changed(self) -> None:
         self._refresh_preview()
 
@@ -1335,7 +1346,7 @@ class MainWindow(QMainWindow):
             return
         self._jobs = [Job(src=path) for path in self._paths]
         self._reset_clean_button()
-        self.file_list.set_all(status="Queued", message="")
+        self.file_list.set_all(status="Queued", message="", output="")
         self.progress.setValue(0)
         self.progress.setVisible(True)
         self._set_running(True)
@@ -1382,6 +1393,9 @@ class MainWindow(QMainWindow):
             if job.status == "Done" and job.analysis:
                 self._analyses[job.src] = job.analysis
         done_rows = [i for i, job in enumerate(report.jobs) if job.status == "Done"]
+        for index, job in enumerate(report.jobs):
+            if job.status == "Done" and job.output:
+                self.file_list.set_details(index, output=str(job.output))
         if done_rows:
             self._download_mode = True
             self.clean_btn.setText("Download PDFs")
