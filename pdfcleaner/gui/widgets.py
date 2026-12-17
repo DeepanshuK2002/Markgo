@@ -864,7 +864,7 @@ class CompareSlider(QWidget):
         self._bar_grab = 0
         self._placeholder = "No preview"
         self._mode = "compare"
-        self._page_number_format = "ratio"
+        self._page_number_format = "none"
         self._zoom = 0.5
         self._scroll = 0.0
         self._pad = 16
@@ -1062,7 +1062,7 @@ class CompareSlider(QWidget):
         height = metrics.height() + 8
         x = viewport.x() + 12 if left else viewport.right() - width - 12
         rect = QRect(x, viewport.y() + 12, width, height)
-        painter.setPen(QPen(_color("rgba(255,255,255,0.12)"), 1))
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(_color("rgba(17,17,17,0.90)"))
         painter.drawRoundedRect(rect, 4, 4)
         painter.setPen(_color("#FAFAFA"))

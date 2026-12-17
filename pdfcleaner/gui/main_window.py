@@ -419,38 +419,64 @@ class _Splitter(QSplitter):
         return _SidebarHandle(self.orientation(), self)
 
 
-class _ChromeButton(QToolButton):
-    """Window-control button with a fixed hit area and a container-only glow.
+def _tinted(pix: QPixmap, color: str) -> QPixmap:
+    """Recolour a monochrome pixmap by replacing its opaque pixels."""
+    out = QPixmap(pix.size())
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    painter.drawPixmap(0, 0, pix)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(out.rect(), QColor(color))
+    painter.end()
+    return out
 
-    The glyph itself never changes on hover: no recolouring, opacity or
-    scaling. Only a soft rounded halo is painted *behind* the icon, so the
-    SVG stays crisp and perfectly centred at all times.
+
+class _ChromeButton(QToolButton):
+    """Window-control button with a fixed hit area.
+
+    Two hover styles: a container glow (Settings) or a recoloured glyph
+    (window controls). The icon never moves, scales or fades.
     """
 
     SIZE = 32
     ICON = 20
 
     def __init__(self, icon_name: str, parent=None, glow_color: str = "#A1A1AA",
-                 solid_hover: bool = False):
+                 hover_icon_color: str | None = None):
         super().__init__(parent)
         self.setObjectName("chromeBtn")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setIconSize(QSize(self.ICON, self.ICON))
         self._glow_color = QColor(glow_color)
-        self._solid_hover = solid_hover
+        self._hover_icon_color = hover_icon_color
         self._glow = 0.0
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(theme.MOTION["duration"])
         self._anim.setEasingCurve(theme.MOTION["easing"])
         self._anim.valueChanged.connect(self._set_glow)
+        self._icon_name = icon_name
+        self._normal_icon = QIcon()
         self.set_icon_name(icon_name)
 
     def set_icon_name(self, icon_name: str) -> None:
+        self._icon_name = icon_name
         # The bundled SVGs already carry the #A1A1AA stroke, so Qt's SVG
         # engine rasterises them at the exact requested size and DPR
         # instead of tinting a pre-rendered pixmap (which blurs strokes).
-        self.setIcon(QIcon(str(theme.asset_path("assets", "icons", icon_name))))
+        self._normal_icon = QIcon(
+            str(theme.asset_path("assets", "icons", icon_name)))
+        self.setIcon(self._normal_icon)
+
+    def _hover_icon(self) -> QIcon:
+        color = self._hover_icon_color
+        if color == "text":
+            color = theme.current_palette()["primary"]
+        source = QIcon(str(theme.asset_path("assets", "icons", self._icon_name)))
+        icon = QIcon()
+        for px in (16, 20, 24, 32, 48):
+            icon.addPixmap(_tinted(source.pixmap(px), color))
+        return icon
 
     def _set_glow(self, value) -> None:
         self._glow = float(value)
@@ -463,35 +489,33 @@ class _ChromeButton(QToolButton):
         self._anim.start()
 
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        self._animate(1.0)
+        if self._hover_icon_color:
+            self.setIcon(self._hover_icon())
+        else:
+            self._animate(1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
-        self._animate(0.0)
+        if self._hover_icon_color:
+            self.setIcon(self._normal_icon)
+        else:
+            self._animate(0.0)
         super().leaveEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        if self._glow > 0.01:
+        if self._hover_icon_color is None and self._glow > 0.01:
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            if self._solid_hover:
-                # Native-style filled hover: the glyph itself is untouched.
+            base = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+            # Concentric translucent rounded rects approximate a soft halo
+            # without blur, fully inside the widget (no clipping).
+            for grow, alpha in ((2.0, 0.05), (1.0, 0.08), (0.0, 0.13)):
+                rect = base.adjusted(-grow, -grow, grow, grow)
                 color = QColor(self._glow_color)
-                color.setAlphaF(0.90 * self._glow)
+                color.setAlphaF(alpha * self._glow)
                 painter.setBrush(color)
-                painter.drawRoundedRect(
-                    QRectF(self.rect()).adjusted(2, 2, -2, -2), 8, 8)
-            else:
-                base = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-                # Concentric translucent rounded rects approximate a soft
-                # halo without blur, fully inside the widget (no clipping).
-                for grow, alpha in ((2.0, 0.05), (1.0, 0.08), (0.0, 0.13)):
-                    rect = base.adjusted(-grow, -grow, grow, grow)
-                    color = QColor(self._glow_color)
-                    color.setAlphaF(alpha * self._glow)
-                    painter.setBrush(color)
-                    painter.drawRoundedRect(rect, 8, 8)
+                painter.drawRoundedRect(rect, 8, 8)
             painter.end()
         super().paintEvent(event)
 
@@ -571,6 +595,7 @@ class MainWindow(QMainWindow):
         self._doc_title = ""
         self._sidebar_sizes: list[int] = []
         self._download_mode = False
+        self._page_number_position = "bottom-center"
         self._warning_anim = None
 
         self._paths: list[Path] = []
@@ -768,16 +793,15 @@ class MainWindow(QMainWindow):
         bar.addWidget(settings_sep)
         bar.addSpacing(6)
 
-        self._min_btn = _ChromeButton("minimize.svg")
+        self._min_btn = _ChromeButton("minimize.svg", hover_icon_color="text")
         self._min_btn.clicked.connect(self.showMinimized)
         bar.addWidget(self._min_btn)
 
-        self._max_btn = _ChromeButton("maximize.svg")
+        self._max_btn = _ChromeButton("maximize.svg", hover_icon_color="text")
         self._max_btn.clicked.connect(self._toggle_maximized)
         bar.addWidget(self._max_btn)
 
-        self._close_btn = _ChromeButton(
-            "close.svg", glow_color="#EF4444", solid_hover=True)
+        self._close_btn = _ChromeButton("close.svg", hover_icon_color="#FF6363")
         self._close_btn.clicked.connect(self.close)
         bar.addWidget(self._close_btn)
         return header
@@ -841,19 +865,41 @@ class MainWindow(QMainWindow):
         self.settings_menu.addSeparator()
 
         page_menu = self.settings_menu.addMenu("Page numbers")
-        page_group = QActionGroup(self)
-        page_group.setExclusive(True)
-        self.page_number_actions: dict[str, QAction] = {}
-        for key, label in (("none", "Off"), ("simple", "Simple (5)"),
+        self.page_number_action = page_menu.addAction("Add page numbers")
+        self.page_number_action.setCheckable(True)
+        self.page_number_action.toggled.connect(self._page_numbers_changed)
+
+        format_group = QActionGroup(self)
+        format_group.setExclusive(True)
+        self.page_format_actions: dict[str, QAction] = {}
+        for key, label in (("simple", "Simple (5)"),
                            ("ratio", "Page of total (5/22)")):
             action = page_menu.addAction(label)
             action.setCheckable(True)
             action.setChecked(key == "ratio")
+            action.triggered.connect(self._page_numbers_changed)
+            format_group.addAction(action)
+            self.page_format_actions[key] = action
+
+        page_menu.addSeparator()
+        position_group = QActionGroup(self)
+        position_group.setExclusive(True)
+        self.position_actions: dict[str, QAction] = {}
+        for key, label in (
+            ("bottom-center", "Bottom center"),
+            ("bottom-right", "Bottom right"),
+            ("bottom-left", "Bottom left"),
+            ("top-center", "Top center"),
+            ("top-right", "Top right"),
+            ("top-left", "Top left"),
+        ):
+            action = page_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key == "bottom-center")
             action.triggered.connect(
-                lambda _checked=False, k=key:
-                self.preview.compare.set_page_number_format(k))
-            page_group.addAction(action)
-            self.page_number_actions[key] = action
+                lambda _checked=False, k=key: self._set_page_number_position(k))
+            position_group.addAction(action)
+            self.position_actions[key] = action
         self.settings_menu.addSeparator()
 
         self.mode_actions: dict[str, QAction] = {}
@@ -952,7 +998,24 @@ class MainWindow(QMainWindow):
         options = CleanOptions()
         for kind, action in self.option_actions.items():
             setattr(options, kind, action.isChecked())
+        options.page_numbers = self.page_number_action.isChecked()
+        options.page_number_position = self._page_number_position
+        options.page_number_format = self._page_format()
         return options
+
+    def _page_format(self) -> str:
+        return ("simple" if self.page_format_actions["simple"].isChecked()
+                else "ratio")
+
+    def _page_numbers_changed(self) -> None:
+        enabled = self.page_number_action.isChecked()
+        self.preview.compare.set_page_number_format(
+            self._page_format() if enabled else "none")
+        self._options_changed()
+
+    def _set_page_number_position(self, position: str) -> None:
+        self._page_number_position = position
+        self._options_changed()
 
     def _set_doc_title(self, text: str) -> None:
         self._doc_title = text or ""

@@ -111,6 +111,9 @@ class CleanOptions:
     hyperlink: bool = False
     link_text: bool = False
     keep_metadata: bool = True
+    page_numbers: bool = False
+    page_number_position: str = "bottom-center"
+    page_number_format: str = "ratio"
 
     def enabled(self, kind: str) -> bool:
         return bool(getattr(self, kind, False))
