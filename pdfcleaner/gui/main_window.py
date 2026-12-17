@@ -9,7 +9,7 @@ from typing import Optional
 
 from PySide6.QtCore import (
     Qt, QEvent, QThread, QTimer, QSize, QUrl, QVariantAnimation, QRectF,
-    QSettings, QStandardPaths, Signal,
+    QPoint, QSettings, QStandardPaths, Signal,
 )
 from PySide6.QtGui import (
     QAction, QActionGroup, QColor, QDesktopServices, QFontMetrics, QIcon,
@@ -748,8 +748,8 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.doc_label, 1)
 
         gear = _ChromeButton("settings.svg", glow_color="#F59E0B")
-        gear.setMenu(self.settings_menu)
-        gear.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.gear = gear
+        gear.clicked.connect(self._show_settings_menu)
         bar.addWidget(gear)
 
         settings_sep = QFrame()
@@ -778,6 +778,12 @@ class MainWindow(QMainWindow):
     def _build_settings_menu(self) -> None:
         self.settings_menu = QMenu(self)
         self.settings_menu.setObjectName("settingsMenu")
+        self.settings_menu.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.settings_menu.setWindowFlags(
+            self.settings_menu.windowFlags()
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)
 
         self.output_row = _MarqueeText("No output folder")
         output_row_action = QWidgetAction(self.settings_menu)
@@ -954,6 +960,19 @@ class MainWindow(QMainWindow):
         self.doc_label.setText(
             metrics.elidedText(self._doc_title, Qt.TextElideMode.ElideMiddle, width))
         self.doc_label.setToolTip(self._doc_title)
+
+    def _show_settings_menu(self) -> None:
+        """Open the settings menu clamped to the available screen area."""
+        menu = self.settings_menu
+        menu.adjustSize()
+        pos = self.gear.mapToGlobal(QPoint(0, self.gear.height()))
+        screen = self.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry()
+        x = max(available.left(),
+                min(pos.x(), available.right() + 1 - menu.width()))
+        y = max(available.top(),
+                min(pos.y(), available.bottom() + 1 - menu.height()))
+        menu.popup(QPoint(x, y))
 
     def _update_output_actions(self) -> None:
         if self._output_dir:

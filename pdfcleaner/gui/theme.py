@@ -314,7 +314,7 @@ def stylesheet(dark: bool = False) -> str:
     QMenu {{
         background: {p['elevated']};
         border: 1px solid {p['border']};
-        border-radius: 8px;
+        border-radius: 10px;
         padding: 4px;
     }}
     QMenu::item {{
@@ -342,6 +342,15 @@ def stylesheet(dark: bool = False) -> str:
         height: 1px;
         background: {p['separator']};
         margin: 4px 8px;
+    }}
+
+    QToolTip {{
+        background-color: {p['page']};
+        color: {p['primary']};
+        border: 1px solid {p['border']};
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-size: {TYPE['callout']}px;
     }}
 
     /* ---- overlays -------------------------------------------------------- */

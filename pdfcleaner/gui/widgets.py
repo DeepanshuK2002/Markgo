@@ -1,6 +1,7 @@
 """Reusable widgets: drop area, file queue and the before/after comparison."""
 from __future__ import annotations
 
+import html
 from pathlib import Path
 from typing import Optional
 
@@ -758,13 +759,29 @@ class FileList(QWidget):
         if row < 0:
             return ""
         item = self._items[row]
-        lines = [f"{item['name']}",
-                 f"{item['pages']} pages · {item['size']}",
-                 item.get("watermarks", "-"),
-                 item.get("status", "Queued")]
+        p = theme.current_palette()
+        name = html.escape(str(item["name"]))
+        meta = html.escape(f"{item['pages']} pages · {item['size']}")
+        status = str(item.get("status", "Queued"))
+        status_color = self._status_colors(status)[1].name()
+        lines = [
+            f'<div style="font-size:13px; font-weight:600;">{name}</div>',
+            f'<div style="color:{p["secondary"]};">{meta}</div>',
+        ]
+        findings = [part.strip()
+                    for part in str(item.get("watermarks", "")).split(",")
+                    if part.strip() and part.strip() != "-"]
+        if findings:
+            lines.append(
+                f'<div style="color:{p["secondary"]};">'
+                + "<br>".join(html.escape(f) for f in findings) + "</div>")
         if item.get("message"):
-            lines.append(str(item["message"]))
-        return "\n".join(lines)
+            lines.append(
+                f'<div style="color:{p["tertiary"]};">'
+                f'{html.escape(str(item["message"]))}</div>')
+        lines.append(
+            f'<div style="color:{status_color};">{html.escape(status)}</div>')
+        return "".join(lines)
 
     # ------------------------------------------------------------ input
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
