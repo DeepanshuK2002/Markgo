@@ -728,7 +728,7 @@ class FileList(QWidget):
         painter.setFont(_font(12, 500))
         painter.setPen(QColor(p["secondary"]))
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-        painter.drawText(QRect(0, 0, pages_x - 12, self.HEADER_H), align, "File")
+        painter.drawText(QRect(18, 0, pages_x - 30, self.HEADER_H), align, "File")
         painter.drawText(QRect(pages_x + 8, 0, pages_w - 16, self.HEADER_H),
                          align, "Pages")
         painter.drawText(QRect(status_x + 8, 0, status_w - 16, self.HEADER_H),
@@ -750,7 +750,22 @@ class FileList(QWidget):
                 painter.fillRect(
                     row, QColor(255, 255, 255, 8) if dark else QColor(0, 0, 0, 5))
 
-            name_rect = QRect(0, top, max(pages_x - 12, 10), self.ROW_H)
+            gutter = 18
+            if index in self._selected:
+                pen = QPen(QColor(p["primary"]), 1.6)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                cy = top + self.ROW_H // 2
+                tick = QPainterPath()
+                tick.moveTo(4, cy + 1)
+                tick.lineTo(7.5, cy + 4.5)
+                tick.lineTo(13, cy - 4)
+                painter.drawPath(tick)
+
+            name_rect = QRect(gutter, top,
+                              max(pages_x - 12 - gutter, 10), self.ROW_H)
             painter.setFont(_font(13, 500))
             painter.setPen(QColor(p["primary"]))
             painter.drawText(
