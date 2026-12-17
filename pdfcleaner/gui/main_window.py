@@ -683,7 +683,7 @@ class MainWindow(QMainWindow):
         self.file_list.removeRequested.connect(self._remove_rows)
         self.file_list.openFolderRequested.connect(self._open_in_folder)
         self.file_list.openDownloadRequested.connect(self._open_download_folder)
-        self.file_list.deleteAllRequested.connect(self._delete_all)
+        self.file_list.deleteSelectedRequested.connect(self._remove_selected)
         side_layout.addWidget(self.file_list)
         side_layout.addStretch(1)
 
@@ -1238,18 +1238,6 @@ class MainWindow(QMainWindow):
             self._set_doc_title("")
         elif self.file_list.current_index() < 0:
             self.file_list.select(0)
-
-    def _delete_all(self) -> None:
-        if not self._paths:
-            return
-        self._paths.clear()
-        self._analyses.clear()
-        self.file_list.clear()
-        self._reset_clean_button()
-        self._update_table_visibility()
-        self._preview_token += 1
-        self.preview.clear("Add a PDF to preview it.")
-        self._set_doc_title("")
 
     def _open_in_folder(self, row: int) -> None:
         if 0 <= row < len(self._paths):

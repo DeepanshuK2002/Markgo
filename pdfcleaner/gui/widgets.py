@@ -423,7 +423,8 @@ class _RowMenu(QWidget):
 
     WIDTH = 180
 
-    def __init__(self, parent=None, download_enabled: bool = False):
+    def __init__(self, parent=None, download_enabled: bool = False,
+                 selected: bool = False):
         super().__init__(
             parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint)
@@ -439,7 +440,8 @@ class _RowMenu(QWidget):
             ("Open in folder", p["primary"], self.openFolderRequested, True),
             ("Open download folder", p["primary"],
              self.openDownloadRequested, download_enabled),
-            ("Select", p["primary"], self.selectRequested, True),
+            ("Deselect" if selected else "Select", p["primary"],
+             self.selectRequested, True),
         ):
             item = _RowMenuItem(text, color)
             item.set_enabled(enabled)
@@ -473,7 +475,7 @@ class FileList(QWidget):
     removeRequested = Signal(list)
     openFolderRequested = Signal(int)
     openDownloadRequested = Signal(int)
-    deleteAllRequested = Signal()
+    deleteSelectedRequested = Signal()
     HEADER_H = 36
     ROW_H = 40
     FILE_RATIO = 0.46
@@ -489,6 +491,7 @@ class FileList(QWidget):
         self._hover = -1
         self._hover_delete = False
         self._selection_mode = False
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.setMinimumHeight(self.HEADER_H + self.MIN_ROWS * self.ROW_H)
@@ -655,6 +658,7 @@ class FileList(QWidget):
             return
         if self._all_selected():
             self._selected.clear()
+            self._selection_mode = False
         else:
             self._selected = set(range(len(self._items)))
             self._anchor = len(self._items) - 1
@@ -664,9 +668,16 @@ class FileList(QWidget):
     def _select_more(self, row: int) -> None:
         if not 0 <= row < len(self._items):
             return
-        self._selection_mode = True
-        self._selected.add(row)
+        if not self._selection_mode:
+            self._selection_mode = True
+            self._selected.add(row)
+        elif row in self._selected:
+            self._selected.discard(row)
+        else:
+            self._selected.add(row)
         self._anchor = row
+        if not self._selected:
+            self._selection_mode = False
         self.update()
         self.selectionChanged.emit()
 
@@ -674,7 +685,8 @@ class FileList(QWidget):
         item = self._items[row] if 0 <= row < len(self._items) else {}
         output = str(item.get("output") or "")
         download_ready = bool(output) and Path(output).exists()
-        menu = _RowMenu(self, download_enabled=download_ready)
+        menu = _RowMenu(self, download_enabled=download_ready,
+                        selected=row in self._selected)
         menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
         menu.openFolderRequested.connect(
             lambda: self.openFolderRequested.emit(row))
@@ -831,7 +843,7 @@ class FileList(QWidget):
             self._toggle_select_all()
             return
         if self._selection_mode and self._header_delete_rect().contains(pos):
-            self.deleteAllRequested.emit()
+            self.deleteSelectedRequested.emit()
             return
         row = self._row_at(pos.y())
         if row < 0:
@@ -839,6 +851,10 @@ class FileList(QWidget):
         top = self.HEADER_H + row * self.ROW_H
         if self._dots_rect(top).contains(pos):
             self._show_row_menu(row, pos)
+            return
+        if self._selection_mode:
+            # selection mode: clicks accumulate instead of replacing
+            self._select_more(row)
             return
         modifiers = event.modifiers()
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
@@ -857,6 +873,16 @@ class FileList(QWidget):
             self._anchor = row
         self.update()
         self.selectionChanged.emit()
+
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self._selection_mode:
+            self._selected.clear()
+            self._selection_mode = False
+            self.update()
+            self.selectionChanged.emit()
+            return
+        super().keyPressEvent(event)
 
 
 def _elide(metrics, text: str, width: int) -> str:
