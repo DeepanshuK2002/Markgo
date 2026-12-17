@@ -598,19 +598,20 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(980, 640)
         self.setAcceptDrops(True)
 
+        self._settings = QSettings("PDFCleaner", "PDF Cleaner")
         self._dark = True  # resolved from the theme mode in _apply_theme
-        self._theme_mode = "auto"  # dark / light / auto (system default)
+        self._theme_mode = self._settings.value("ui/theme", "auto", type=str)
         self._maxed = False
         self._restore_geo = None
         self._doc_title = ""
         self._sidebar_sizes: list[int] = []
         self._download_mode = False
-        self._page_number_position = "bottom-center"
+        self._page_number_position = self._settings.value(
+            "ui/page_numbers_position", "bottom-center", type=str)
         self._warning_anim = None
 
         self._paths: list[Path] = []
         self._analyses: dict[Path, DocumentAnalysis] = {}
-        self._settings = QSettings("PDFCleaner", "PDF Cleaner")
         saved_output = self._settings.value("output/dir", "", type=str)
         self._output_dir: Optional[Path] = (
             Path(saved_output) if saved_output else self._default_output_dir())
@@ -623,6 +624,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._apply_theme()
+        self._restore_ui_state()
 
         hints = QApplication.instance().styleHints()
         if hints is not None and hasattr(hints, "colorSchemeChanged"):
@@ -858,7 +860,8 @@ class MainWindow(QMainWindow):
         ):
             action = remove_menu.addAction(text)
             action.setCheckable(True)
-            action.setChecked(default)
+            action.setChecked(self._settings.value(
+                f"ui/remove/{kind}", default, type=bool))
             action.toggled.connect(self._options_changed)
             self.option_actions[kind] = action
 
@@ -869,6 +872,9 @@ class MainWindow(QMainWindow):
 
         self.ocr_action = self.settings_menu.addAction("Add OCR text layer")
         self.ocr_action.setCheckable(True)
+        self.ocr_action.setChecked(
+            self._settings.value("ui/ocr", False, type=bool))
+        self.ocr_action.toggled.connect(self._save_ui_state)
         self.ocr_action.setEnabled(ocr_available())
         if not ocr_available():
             self.ocr_action.setToolTip(
@@ -878,16 +884,20 @@ class MainWindow(QMainWindow):
         page_menu = self.settings_menu.addMenu("Page numbers")
         self.page_number_action = page_menu.addAction("Add page numbers")
         self.page_number_action.setCheckable(True)
+        self.page_number_action.setChecked(
+            self._settings.value("ui/page_numbers", False, type=bool))
         self.page_number_action.toggled.connect(self._page_numbers_changed)
 
         format_group = QActionGroup(self)
         format_group.setExclusive(True)
+        saved_format = self._settings.value(
+            "ui/page_numbers_format", "ratio", type=str)
         self.page_format_actions: dict[str, QAction] = {}
         for key, label in (("simple", "Simple (5)"),
                            ("ratio", "Page of total (5/22)")):
             action = page_menu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(key == "ratio")
+            action.setChecked(key == saved_format)
             action.triggered.connect(self._page_numbers_changed)
             format_group.addAction(action)
             self.page_format_actions[key] = action
@@ -906,7 +916,7 @@ class MainWindow(QMainWindow):
         ):
             action = page_menu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(key == "bottom-center")
+            action.setChecked(key == self._page_number_position)
             action.triggered.connect(
                 lambda _checked=False, k=key: self._set_page_number_position(k))
             position_group.addAction(action)
@@ -917,13 +927,14 @@ class MainWindow(QMainWindow):
         mode_menu = self.settings_menu.addMenu("Preview mode")
         mode_group = QActionGroup(self)
         mode_group.setExclusive(True)
+        saved_mode = self._settings.value("ui/preview_mode", "compare", type=str)
         for key, label in (("compare", "Compare"), ("before", "Before"),
                            ("after", "After")):
             action = mode_menu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(key == "compare")
+            action.setChecked(key == saved_mode)
             action.triggered.connect(
-                lambda _checked=False, k=key: self.preview.set_mode(k))
+                lambda _checked=False, k=key: self._set_preview_mode(k))
             mode_group.addAction(action)
             self.mode_actions[key] = action
         self.settings_menu.addSeparator()
@@ -954,6 +965,14 @@ class MainWindow(QMainWindow):
         self.check_updates_action.triggered.connect(self._check_updates)
         self.about_action = self.settings_menu.addAction("About Markgo")
         self.about_action.triggered.connect(self._show_about)
+
+        # every popup (submenus included) gets the same rounded, frameless look
+        for submenu in self.settings_menu.findChildren(QMenu):
+            submenu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            submenu.setWindowFlags(
+                submenu.windowFlags()
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.NoDropShadowWindowHint)
 
         self.sidebar_action = QAction("Show sidebar", self)
         self.sidebar_action.setCheckable(True)
@@ -999,10 +1018,42 @@ class MainWindow(QMainWindow):
             return
         self._theme_mode = mode
         self._apply_theme()
+        self._save_ui_state()
 
     def _system_scheme_changed(self, *_args) -> None:
         if self._theme_mode == "auto":
             self._apply_theme()
+
+    def _restore_ui_state(self) -> None:
+        mode = self._settings.value("ui/preview_mode", "compare", type=str)
+        self.preview.set_mode(mode)
+        action = self.mode_actions.get(mode)
+        if action is not None:
+            action.setChecked(True)
+        self.preview.compare.set_zoom(
+            self._settings.value("ui/zoom", 0.5, type=float))
+        if not self._settings.value("ui/sidebar", True, type=bool):
+            self._set_sidebar_visible(False)
+
+    def _save_ui_state(self) -> None:
+        if not hasattr(self, "option_actions"):
+            return
+        s = self._settings
+        s.setValue("ui/theme", self._theme_mode)
+        for kind, action in self.option_actions.items():
+            s.setValue(f"ui/remove/{kind}", action.isChecked())
+        s.setValue("ui/ocr", self.ocr_action.isChecked())
+        s.setValue("ui/page_numbers", self.page_number_action.isChecked())
+        s.setValue("ui/page_numbers_format", self._page_format())
+        s.setValue("ui/page_numbers_position", self._page_number_position)
+        s.setValue("ui/preview_mode", self.preview.compare.mode())
+        s.setValue("ui/sidebar", self.sidebar_action.isChecked())
+        s.setValue("ui/zoom", self.preview.compare.zoom())
+        s.sync()
+
+    def _set_preview_mode(self, mode: str) -> None:
+        self.preview.set_mode(mode)
+        self._save_ui_state()
 
     # ------------------------------------------------------------- helpers
     def _options(self) -> CleanOptions:
@@ -1050,10 +1101,11 @@ class MainWindow(QMainWindow):
         pos = self.gear.mapToGlobal(QPoint(0, self.gear.height()))
         screen = self.screen() or QApplication.primaryScreen()
         available = screen.availableGeometry()
+        margin = 12 if self.isMaximized() else 0
         x = max(available.left(),
-                min(pos.x(), available.right() + 1 - menu.width()))
+                min(pos.x(), available.right() + 1 - menu.width() - margin))
         y = max(available.top(),
-                min(pos.y(), available.bottom() + 1 - menu.height()))
+                min(pos.y(), available.bottom() + 1 - menu.height() - margin))
         menu.popup(QPoint(x, y))
 
     def _update_output_actions(self) -> None:
@@ -1090,6 +1142,7 @@ class MainWindow(QMainWindow):
         if row is not None:
             row.set_checked(visible)
         self._update_divider_button()
+        self._save_ui_state()
         QTimer.singleShot(0, self._position_divider_button)
 
     def _sidebar_hidden(self) -> None:
@@ -1121,6 +1174,7 @@ class MainWindow(QMainWindow):
     def _zoom_preview(self, factor: float) -> None:
         compare = self.preview.compare
         compare.set_zoom(1.0 if factor == 0.0 else compare.zoom() * factor)
+        self._save_ui_state()
 
     def _fade_widget(self, widget: QWidget, start: float, end: float,
                      show: bool, handle=None) -> Optional[QVariantAnimation]:
@@ -1257,6 +1311,7 @@ class MainWindow(QMainWindow):
                 "The cleaned file is not in the output folder yet.")
 
     def _options_changed(self) -> None:
+        self._save_ui_state()
         self._refresh_preview()
 
     # ------------------------------------------------------------ warnings
@@ -1561,6 +1616,7 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._save_ui_state()
         for worker in (self._preview_worker, self._batch_worker):
             if worker is not None and worker.isRunning():
                 worker.wait(2000)

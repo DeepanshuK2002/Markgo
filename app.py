@@ -17,7 +17,7 @@ def _set_windows_app_id() -> None:
         import ctypes
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "Markgo.PDFCleaner")
+            "Markgo.Desktop.PDFCleaner")
     except Exception:
         pass
 

@@ -1033,7 +1033,7 @@ class CompareSlider(QWidget):
         super().resizeEvent(event)
         self._scroll = min(self._scroll, self._max_scroll())
         margin = 12
-        self._zoom_badge.move((self.width() - self._zoom_badge.width()) // 2,
+        self._zoom_badge.move(margin,
                               self.height() - self._zoom_badge.height() - margin)
 
     # ------------------------------------------------------------ painting
