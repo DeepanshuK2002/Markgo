@@ -670,7 +670,7 @@ class FileList(QWidget):
             return
         if not self._selection_mode:
             self._selection_mode = True
-            self._selected.add(row)
+            self._selected = {row}
         elif row in self._selected:
             self._selected.discard(row)
         else:
@@ -751,7 +751,7 @@ class FileList(QWidget):
                     row, QColor(255, 255, 255, 8) if dark else QColor(0, 0, 0, 5))
 
             gutter = 18
-            if index in self._selected:
+            if self._selection_mode and index in self._selected:
                 pen = QPen(QColor(p["primary"]), 1.6)
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)

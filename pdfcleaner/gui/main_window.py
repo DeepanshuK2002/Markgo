@@ -1181,7 +1181,9 @@ class MainWindow(QMainWindow):
 
     def _selected_path(self) -> Optional[Path]:
         rows = self._selected_rows()
-        return self._paths[rows[0]] if rows else None
+        if not rows or rows[0] >= len(self._paths):
+            return None
+        return self._paths[rows[0]]
 
     def _update_table_visibility(self) -> None:
         """The queue table only exists on screen once there is a file."""
