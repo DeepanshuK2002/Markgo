@@ -43,6 +43,9 @@ dependency are bundled, so there is nothing to install.
   When it finishes, the button becomes a green **Download PDFs** shortcut to the
   output folder
 - Markdown + CSV processing report written next to the cleaned files
+- Cleaned files land in **Documents/Markgo pdf** by default and are named
+  `<original> Markgo.pdf`; a folder you pick yourself is remembered across
+  launches until you change it
 - Encrypted PDFs are detected and skipped with a clear message
 - Fully offline: no cloud APIs, no subscriptions
 

@@ -71,10 +71,10 @@ class BatchReport:
 
 
 def output_path_for(src: Path, out_dir: Path) -> Path:
-    """Never collide with the input file."""
-    target = out_dir / src.name
+    """Name the output ``<name> Markgo.pdf`` and never collide with the input."""
+    target = out_dir / f"{src.stem} Markgo{src.suffix}"
     if target.resolve() == src.resolve():
-        target = out_dir / f"{src.stem}_cleaned{src.suffix}"
+        target = out_dir / f"{src.stem} Markgo_cleaned{src.suffix}"
     return target
 
 

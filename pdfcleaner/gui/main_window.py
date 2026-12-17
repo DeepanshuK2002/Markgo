@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
-    Qt, QEvent, QThread, QTimer, QSize, QUrl, QVariantAnimation, QRectF, Signal,
+    Qt, QEvent, QThread, QTimer, QSize, QUrl, QVariantAnimation, QRectF,
+    QSettings, QStandardPaths, Signal,
 )
 from PySide6.QtGui import (
     QAction, QActionGroup, QColor, QDesktopServices, QFontMetrics, QIcon,
@@ -399,8 +400,11 @@ class MainWindow(QMainWindow):
 
         self._paths: list[Path] = []
         self._analyses: dict[Path, DocumentAnalysis] = {}
-        self._output_dir: Optional[Path] = None
-        self._user_picked_output = False
+        self._settings = QSettings("PDFCleaner", "PDF Cleaner")
+        saved_output = self._settings.value("output/dir", "", type=str)
+        self._output_dir: Optional[Path] = (
+            Path(saved_output) if saved_output else self._default_output_dir())
+        self._user_picked_output = bool(saved_output)
         self._preview_token = 0
         self._preview_worker: Optional[PreviewWorker] = None
         self._batch_worker: Optional[BatchWorker] = None
@@ -892,12 +896,19 @@ class MainWindow(QMainWindow):
         if names:
             self.add_paths([Path(n) for n in names])
 
+    @staticmethod
+    def _default_output_dir() -> Path:
+        docs = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation)
+        return Path(docs or Path.home()) / "Markgo pdf"
+
     def _choose_output(self) -> None:
         start = str(self._output_dir or (self._paths[0].parent if self._paths else Path.home()))
         folder = QFileDialog.getExistingDirectory(self, "Choose output folder", start)
         if folder:
             self._output_dir = Path(folder)
             self._user_picked_output = True
+            self._settings.setValue("output/dir", str(self._output_dir))
             self._update_output_actions()
 
     def _open_output_folder(self) -> None:
@@ -944,9 +955,6 @@ class MainWindow(QMainWindow):
             self._hide_warning()
             self._reset_clean_button()
             self._update_table_visibility()
-            if self._output_dir is None or not self._user_picked_output:
-                self._output_dir = self._paths[0].parent / "cleaned"
-                self._update_output_actions()
             if self.file_list.current_index() < 0:
                 self.file_list.select(0)
 
