@@ -1,0 +1,1184 @@
+"""Reusable widgets: drop area, file queue and the before/after comparison."""
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import (
+    QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal,
+)
+from PySide6.QtGui import (
+    QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter,
+    QPainterPath, QPen, QPixmap,
+)
+from PySide6.QtWidgets import (
+    QAbstractButton, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from . import theme
+
+# --------------------------------------------------------------------------
+# Painted icons (drawn locally so the app stays fully offline)
+# --------------------------------------------------------------------------
+
+def _new_pixmap(size: int) -> tuple[QPixmap, QPainter]:
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    return pix, painter
+
+
+def rounded_pixmap(pix: QPixmap, radius: int) -> QPixmap:
+    """Round the corners of a pixmap (used for the app logo)."""
+    out = QPixmap(pix.size())
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(pix))
+    rect = QRect(0, 0, pix.width(), pix.height())
+    painter.drawRoundedRect(rect, radius, radius)
+    painter.end()
+    return out
+
+
+def folder_icon(size: int = 14, color: str = "#d5d8dd") -> QPixmap:
+    pix, p = _new_pixmap(size)
+    pen = QPen(QColor(color), max(1.3, size / 9))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    m = size * 0.14
+    tab_w = size * 0.34
+    path = QPainterPath()
+    path.moveTo(m, m + size * 0.24)
+    path.lineTo(m + tab_w, m + size * 0.24)
+    path.lineTo(m + tab_w + size * 0.1, m + size * 0.36)
+    path.lineTo(m + size - m, m + size * 0.36)
+    path.lineTo(m + size - m, m + size - m)
+    path.lineTo(m, m + size - m)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.end()
+    return pix
+
+
+def trash_icon(size: int = 14, color: str = "#d5d8dd") -> QPixmap:
+    """SF-style trash can: lid, handle and a tapered body."""
+    pix, p = _new_pixmap(size)
+    pen = QPen(QColor(color), max(1.2, size / 11))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    top = size * 0.24
+    p.drawLine(QPointF(size * 0.14, top), QPointF(size * 0.86, top))
+    p.drawLine(QPointF(size * 0.40, top - size * 0.09),
+               QPointF(size * 0.60, top - size * 0.09))
+    body = QPainterPath()
+    body.moveTo(size * 0.22, top + size * 0.08)
+    body.lineTo(size * 0.30, size * 0.88)
+    body.lineTo(size * 0.70, size * 0.88)
+    body.lineTo(size * 0.78, top + size * 0.08)
+    p.drawPath(body)
+    for x in (0.40, 0.50, 0.60):
+        p.drawLine(QPointF(size * x, top + size * 0.22),
+                   QPointF(size * x, size * 0.72))
+    p.end()
+    return pix
+
+
+def human_size(num: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024 or unit == "GB":
+            return f"{num:.0f} {unit}" if unit == "B" else f"{num:.1f} {unit}"
+        num /= 1024
+    return f"{num:.1f} GB"
+
+
+def _color(spec: str) -> QColor:
+    """Build a QColor from a hex or ``rgba(r,g,b,a)`` token (Qt's QColor
+    cannot parse the rgba() form used by the design tokens)."""
+    if spec.startswith("rgba("):
+        parts = spec[5:-1].replace(" ", "").split(",")
+        color = QColor(int(float(parts[0])), int(float(parts[1])), int(float(parts[2])))
+        if len(parts) > 3:
+            color.setAlphaF(float(parts[3]))
+        return color
+    return QColor(spec)
+
+
+def _font(px: int, weight: int = 400) -> QFont:
+    font = QFont(theme.load_fonts())
+    font.setPixelSize(px)
+    font.setWeight(QFont.Weight(weight))
+    return font
+
+
+def _mono_font(px: int, weight: int = 400) -> QFont:
+    return theme.mono_font(px, QFont.Weight(weight))
+
+
+# --------------------------------------------------------------------------
+# 3D pushable button (button-82 style)
+# --------------------------------------------------------------------------
+
+class PushableButton(QAbstractButton):
+    """Three-layer 3D pushable button (button-82) in the brand accent."""
+
+    RADIUS = 12
+    LIFT = 4.0
+    HOVER_LIFT = 6.0
+    PRESS_LIFT = 2.0
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._lift = self.LIFT
+        self._hover = False
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(theme.MOTION["duration"])
+        self._anim.setEasingCurve(theme.MOTION["easing"])
+        self._anim.valueChanged.connect(self._set_lift)
+
+    def _set_lift(self, value) -> None:
+        self._lift = float(value)
+        self.update()
+
+    def _animate_to(self, target: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._lift)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._hover = True
+        self._animate_to(self.HOVER_LIFT)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self._animate_to(self.LIFT)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.isEnabled():
+            self._animate_to(self.PRESS_LIFT)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._animate_to(self.HOVER_LIFT if self._hover else self.LIFT)
+        super().mouseReleaseEvent(event)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        metrics = QFontMetrics(_font(14, 600))
+        return QSize(metrics.horizontalAdvance(self.text()) + 64,
+                     metrics.height() + 30)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        enabled = self.isEnabled()
+        lift = self._lift if enabled else self.LIFT
+        face = QRectF(0, 10, self.width(), self.height() - 16)
+        front = face.translated(0, -lift)
+        shadow = face.translated(0, 2 + (lift - self.LIFT) * 0.5)
+
+        # shadow layer (hsl(0 0% 0% / 0.25))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_color("rgba(0,0,0,0.25)"))
+        painter.drawRoundedRect(shadow, self.RADIUS, self.RADIUS)
+
+        # edge layer (dark pink gradient)
+        if enabled:
+            gradient = QLinearGradient(face.left(), 0, face.right(), 0)
+            gradient.setColorAt(0.0, QColor("#52001B"))
+            gradient.setColorAt(0.08, QColor("#A30036"))
+            gradient.setColorAt(0.92, QColor("#A30036"))
+            gradient.setColorAt(1.0, QColor("#52001B"))
+            painter.setBrush(gradient)
+        else:
+            painter.setBrush(_color("#111111"))
+        painter.drawRoundedRect(face, self.RADIUS, self.RADIUS)
+
+        # front layer (hsl(345 100% 47%), brightness(110%) on hover)
+        if not enabled:
+            painter.setBrush(_color("#1F1F1F"))
+        elif self.isDown():
+            painter.setBrush(QColor("#D90037"))
+        elif self._hover:
+            painter.setBrush(QColor("#FF1A4F"))
+        else:
+            painter.setBrush(QColor("#F0003C"))
+        painter.drawRoundedRect(front, self.RADIUS, self.RADIUS)
+
+        painter.setFont(_font(14, 600))
+        painter.setPen(_color("#FFFFFF") if enabled else _color("#71717A"))
+        painter.drawText(front, Qt.AlignmentFlag.AlignCenter, self.text())
+
+        if self.hasFocus():
+            painter.setPen(QPen(_color("#F0003C"), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(front.adjusted(-3, -3, 3, 3),
+                                    self.RADIUS + 3, self.RADIUS + 3)
+        painter.end()
+
+
+# --------------------------------------------------------------------------
+# 3D push button (button-30 style)
+# --------------------------------------------------------------------------
+
+class Push3DButton(QPushButton):
+    """3D push button: mono label, inset base band, lift on hover.
+
+    Mirrors the CSS ``button-30`` look (Qt has no box-shadow, so the face,
+    base band and drop shadow are painted by hand). Two colour variants:
+    the white ``light`` one and the accent ``red`` one.
+    """
+
+    RADIUS = 6
+
+    VARIANTS = {
+        "light": {
+            "face": "#FCFCFD", "band": "#D6D6E7", "press": "#E4E4EF",
+            "text": "#36395A", "focus": "#D6D6E7",
+        },
+        "red": {
+            "face": "#F0003C", "band": "#A30036", "press": "#FF1A4F",
+            "text": "#FFFFFF", "focus": "#FF6B93",
+        },
+        "green": {
+            "face": "#16A34A", "band": "#0B5D29", "press": "#22C55E",
+            "text": "#FFFFFF", "focus": "#86EFAC",
+        },
+    }
+
+    def __init__(self, text: str, parent=None, variant: str = "light"):
+        super().__init__(text, parent)
+        self._colors = self.VARIANTS.get(variant, self.VARIANTS["light"])
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(44)
+        self.setMinimumWidth(140)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def set_variant(self, variant: str) -> None:
+        self._colors = self.VARIANTS.get(variant, self.VARIANTS["light"])
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.update()
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        self.update()
+        super().focusOutEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        enabled = self.isEnabled()
+        hover = enabled and self.underMouse()
+        down = enabled and self.isDown()
+        lift = 2 if down else (-1 if hover else 0)
+        body = QRect(1, 2, self.width() - 3, self.height() - 6).translated(0, lift)
+        face = QPainterPath()
+        face.addRoundedRect(QRectF(body), self.RADIUS, self.RADIUS)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        if not enabled:
+            painter.setBrush(_color("rgba(255,255,255,0.10)"))
+            painter.drawPath(face)
+            painter.setFont(_mono_font(13, 500))
+            painter.setPen(_color("rgba(255,255,255,0.35)"))
+            painter.drawText(body, Qt.AlignmentFlag.AlignCenter, self.text())
+            painter.end()
+            return
+
+        # drop shadow
+        painter.setBrush(QColor(0, 0, 0, 90 if not down else 50))
+        painter.drawRoundedRect(body.translated(0, 2 if not down else 1),
+                                self.RADIUS, self.RADIUS)
+
+        # face
+        painter.setBrush(QColor(self._colors["face"]))
+        painter.drawPath(face)
+
+        # inset base band (and a top shade while pressed)
+        painter.save()
+        painter.setClipPath(face)
+        painter.fillRect(QRect(body.x(), body.bottom() - 3, body.width(), 3),
+                         QColor(self._colors["band"]))
+        if down:
+            painter.fillRect(QRect(body.x(), body.y(), body.width(), 2),
+                             QColor(self._colors["press"]))
+        painter.restore()
+
+        # focus ring
+        if self.hasFocus():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(self._colors["focus"]), 1.5))
+            painter.drawPath(face)
+
+        painter.setFont(_mono_font(13, 500))
+        painter.setPen(QColor(self._colors["text"]))
+        painter.drawText(body, Qt.AlignmentFlag.AlignCenter, self.text())
+        painter.end()
+
+
+# --------------------------------------------------------------------------
+# File queue
+# --------------------------------------------------------------------------
+
+class _RowMenuItem(QWidget):
+    """One clickable line of the row overflow menu."""
+
+    triggered = Signal()
+
+    def __init__(self, text: str, color: str, parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._color = color
+        self._hover = False
+        self.setFixedHeight(28)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.triggered.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.current_palette()["hover"]))
+            painter.drawRoundedRect(self.rect(), 4, 4)
+        painter.setFont(_font(13))
+        painter.setPen(QColor(self._color))
+        painter.drawText(
+            self.rect().adjusted(10, 0, -10, 0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
+        painter.end()
+
+
+class _RowMenu(QWidget):
+    """Row overflow popup: Remove (red), Open in folder, Select."""
+
+    removeRequested = Signal()
+    openFolderRequested = Signal()
+    selectRequested = Signal()
+
+    WIDTH = 180
+
+    def __init__(self, parent=None):
+        super().__init__(
+            parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setFixedWidth(self.WIDTH)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(0)
+        for text, color, signal in (
+            ("Remove", theme.current_palette()["red"], self.removeRequested),
+            ("Open in folder", theme.current_palette()["primary"],
+             self.openFolderRequested),
+            ("Select", theme.current_palette()["primary"], self.selectRequested),
+        ):
+            item = _RowMenuItem(text, color)
+            item.triggered.connect(signal)
+            item.triggered.connect(self.close)
+            layout.addWidget(item)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme.current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(p["border"]), 1))
+        painter.setBrush(QColor(p["elevated"]))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 8, 8)
+        painter.end()
+
+    def popup(self, pos: QPoint) -> None:
+        self.adjustSize()
+        self.move(pos)
+        self.show()
+
+
+class FileList(QWidget):
+    """Table of queued PDFs: File / Pages / Status columns over striped rows.
+
+    Follows the Geist table pattern: a hairline header, alternating striped
+    rows with a hover state, and interactive selection. No footer.
+    """
+
+    selectionChanged = Signal()
+    removeRequested = Signal(list)
+    openFolderRequested = Signal(int)
+    deleteAllRequested = Signal()
+    HEADER_H = 36
+    ROW_H = 40
+    FILE_RATIO = 0.46
+    PAGES_RATIO = 0.20
+    ACTION_W = 52
+    MIN_ROWS = 4
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._items: list[dict] = []
+        self._selected: set[int] = set()
+        self._anchor = 0
+        self._hover = -1
+        self._selection_mode = False
+        self.setMouseTracking(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.setMinimumHeight(self.HEADER_H + self.MIN_ROWS * self.ROW_H)
+
+    # ------------------------------------------------------------ api
+    def count(self) -> int:
+        return len(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def add(self, name: str, pages: str = "-", size: str = "-") -> int:
+        self._items.append({
+            "name": name, "pages": pages, "size": size,
+            "watermarks": "-", "status": "Queued",
+        })
+        self.updateGeometry()
+        self.update()
+        return len(self._items) - 1
+
+    def details(self, index: int) -> dict:
+        if 0 <= index < len(self._items):
+            return dict(self._items[index])
+        return {}
+
+    def set_details(self, index: int, **fields) -> None:
+        if 0 <= index < len(self._items):
+            self._items[index].update(fields)
+            self.update()
+
+    def set_all(self, **fields) -> None:
+        for item in self._items:
+            item.update(fields)
+        self.update()
+
+    def remove_rows(self, indices: list[int]) -> None:
+        for index in sorted(set(indices), reverse=True):
+            if 0 <= index < len(self._items):
+                self._items.pop(index)
+        self._selected = {i for i in self._selected if i < len(self._items)}
+        self._anchor = min(self._anchor, max(0, len(self._items) - 1))
+        if not self._items:
+            self._selection_mode = False
+        self.updateGeometry()
+        self.update()
+        self.selectionChanged.emit()
+
+    def clear(self) -> None:
+        self._items.clear()
+        self._selected.clear()
+        self._anchor = 0
+        self._selection_mode = False
+        self.updateGeometry()
+        self.update()
+        self.selectionChanged.emit()
+
+    def selected_indices(self) -> list[int]:
+        return sorted(self._selected)
+
+    def current_index(self) -> int:
+        return max(self._selected) if self._selected else -1
+
+    def select(self, index: int) -> None:
+        if not 0 <= index < len(self._items):
+            return
+        self._selected = {index}
+        self._anchor = index
+        self.update()
+        self.selectionChanged.emit()
+
+    def select_many(self, indices: list[int]) -> None:
+        valid = {i for i in indices if 0 <= i < len(self._items)}
+        if not valid:
+            return
+        self._selected = valid
+        self._anchor = max(valid)
+        self.update()
+        self.selectionChanged.emit()
+
+    # ------------------------------------------------------------ geometry
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        rows = max(self.MIN_ROWS, len(self._items))
+        return QSize(260, self.HEADER_H + rows * self.ROW_H)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(200, self.HEADER_H + self.MIN_ROWS * self.ROW_H)
+
+    # ------------------------------------------------------------ painting
+    def _columns(self) -> tuple[int, int]:
+        """x of the Pages and Status columns (percentage widths)."""
+        width = self.width()
+        pages_x = int(width * self.FILE_RATIO)
+        status_x = int(width * (self.FILE_RATIO + self.PAGES_RATIO))
+        return pages_x, status_x
+
+    def _row_at(self, y: int) -> int:
+        rel = y - self.HEADER_H
+        if rel < 0:
+            return -1
+        row = rel // self.ROW_H
+        return int(row) if row < len(self._items) else -1
+
+    # ------------------------------------------------------- action column
+    def _header_check_rect(self) -> QRect:
+        return QRect(self.width() - self.ACTION_W + 2,
+                     (self.HEADER_H - 24) // 2, 24, 24)
+
+    def _header_delete_rect(self) -> QRect:
+        return QRect(self.width() - self.ACTION_W + 26,
+                     (self.HEADER_H - 24) // 2, 24, 24)
+
+    def _dots_rect(self, top: int) -> QRect:
+        return QRect(self.width() - self.ACTION_W + 14,
+                     top + (self.ROW_H - 24) // 2, 24, 24)
+
+    def _all_selected(self) -> bool:
+        return bool(self._items) and len(self._selected) == len(self._items)
+
+    @staticmethod
+    def _draw_checkbox(painter: QPainter, hit: QRect, checked: bool) -> None:
+        p = theme.current_palette()
+        box = QRect(hit.x() + 5, hit.y() + 5, 14, 14)
+        painter.setPen(QPen(QColor(p["key"] if checked else p["tertiary"]), 1))
+        painter.setBrush(QColor(p["key"]) if checked else Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(box, 3, 3)
+        if not checked:
+            return
+        pen = QPen(QColor("#FFFFFF"), 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        tick = QPainterPath()
+        tick.moveTo(box.x() + 3.5, box.y() + 7.2)
+        tick.lineTo(box.x() + 6.0, box.y() + 9.7)
+        tick.lineTo(box.x() + 10.5, box.y() + 4.6)
+        painter.drawPath(tick)
+
+    def _paint_header_actions(self, painter: QPainter) -> None:
+        if not self._selection_mode:
+            return
+        self._draw_checkbox(painter, self._header_check_rect(),
+                            self._all_selected())
+        pix = QIcon(str(theme.asset_path(
+            "assets", "icons", "trash.svg"))).pixmap(14, 14)
+        hit = self._header_delete_rect()
+        painter.drawPixmap(hit.center().x() - pix.width() // 2,
+                           hit.center().y() - pix.height() // 2, pix)
+
+    def _paint_row_actions(self, painter: QPainter, index: int, top: int) -> None:
+        p = theme.current_palette()
+        dots = self._dots_rect(top)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(p["primary"] if index == self._hover
+                                else p["secondary"]))
+        cy = dots.center().y()
+        for dx in (-5, 0, 5):
+            painter.drawEllipse(QPoint(dots.center().x() + dx, cy), 1.4, 1.4)
+
+    def _toggle_select_all(self) -> None:
+        if not self._items:
+            return
+        if self._all_selected():
+            self._selected.clear()
+        else:
+            self._selected = set(range(len(self._items)))
+            self._anchor = len(self._items) - 1
+        self.update()
+        self.selectionChanged.emit()
+
+    def _select_more(self, row: int) -> None:
+        if not 0 <= row < len(self._items):
+            return
+        self._selection_mode = True
+        self._selected.add(row)
+        self._anchor = row
+        self.update()
+        self.selectionChanged.emit()
+
+    def _show_row_menu(self, row: int, pos: QPoint) -> None:
+        menu = _RowMenu(self)
+        menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
+        menu.openFolderRequested.connect(
+            lambda: self.openFolderRequested.emit(row))
+        menu.selectRequested.connect(lambda: self._select_more(row))
+        x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
+        menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
+
+    @staticmethod
+    def _status_colors(status: str) -> tuple[QColor, QColor]:
+        p = theme.current_palette()
+        low = status.lower()
+        if low.startswith("done"):
+            fg = QColor(p["green"])
+        elif "fail" in low or "error" in low:
+            fg = QColor(p["red"])
+        elif "skip" in low or "password" in low:
+            fg = QColor(p["amber"])
+        elif "analys" in low or "process" in low or "clean" in low:
+            fg = QColor(p["blue"])
+        else:
+            fg = QColor(p["secondary"])
+        bg = QColor(fg)
+        bg.setAlphaF(0.14)
+        return bg, fg
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width = self.width()
+        pages_x, status_x = self._columns()
+        status_w = max(width - self.ACTION_W - status_x, 0)
+        pages_w = max(status_x - pages_x, 0)
+
+        # column header
+        p = theme.current_palette()
+        dark = theme.is_dark()
+        painter.setFont(_font(12, 500))
+        painter.setPen(QColor(p["secondary"]))
+        align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        painter.drawText(QRect(0, 0, pages_x - 12, self.HEADER_H), align, "File")
+        painter.drawText(QRect(pages_x + 8, 0, pages_w - 16, self.HEADER_H),
+                         align, "Pages")
+        painter.drawText(QRect(status_x + 8, 0, status_w - 16, self.HEADER_H),
+                         align, "Status")
+        self._paint_header_actions(painter)
+        painter.setPen(QPen(QColor(p["separator"]), 1))
+        painter.drawLine(0, self.HEADER_H - 1, width, self.HEADER_H - 1)
+
+        # striped, interactive rows
+        for index, item in enumerate(self._items):
+            top = self.HEADER_H + index * self.ROW_H
+            row = QRect(0, top, width, self.ROW_H)
+            if index in self._selected:
+                painter.fillRect(row, _color("rgba(235,91,0,0.12)"))
+            elif index == self._hover:
+                painter.fillRect(
+                    row, QColor(255, 255, 255, 22) if dark else QColor(0, 0, 0, 10))
+            elif index % 2 == 1:
+                painter.fillRect(
+                    row, QColor(255, 255, 255, 8) if dark else QColor(0, 0, 0, 5))
+
+            name_rect = QRect(0, top, max(pages_x - 12, 10), self.ROW_H)
+            painter.setFont(_font(13, 500))
+            painter.setPen(QColor(p["primary"]))
+            painter.drawText(
+                name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                _elide(QFontMetrics(painter.font()), item["name"], name_rect.width()))
+
+            pages_rect = QRect(pages_x + 8, top, pages_w - 16, self.ROW_H)
+            painter.setFont(_mono_font(12))
+            painter.setPen(QColor(p["tertiary"]))
+            painter.drawText(
+                pages_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                str(item.get("pages", "-")))
+
+            pill_text = item.get("status", "Queued")
+            pill_bg, pill_fg = self._status_colors(pill_text)
+            pill_font = _font(11, 500)
+            metrics = QFontMetrics(pill_font)
+            pill_w = min(metrics.horizontalAdvance(pill_text) + 16,
+                         max(status_w - 16, 10))
+            pill_h = 20
+            pill_rect = QRect(status_x + 8, top + (self.ROW_H - pill_h) // 2,
+                              pill_w, pill_h)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(pill_bg)
+            painter.drawRoundedRect(pill_rect, pill_h / 2, pill_h / 2)
+            painter.setFont(pill_font)
+            painter.setPen(pill_fg)
+            painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter,
+                             _elide(metrics, pill_text, pill_w - 8))
+            self._paint_row_actions(painter, index, top)
+        painter.end()
+
+    def _tooltip_at(self, y: int) -> str:
+        row = self._row_at(y)
+        if row < 0:
+            return ""
+        item = self._items[row]
+        lines = [f"{item['name']}",
+                 f"{item['pages']} pages · {item['size']}",
+                 item.get("watermarks", "-"),
+                 item.get("status", "Queued")]
+        if item.get("message"):
+            lines.append(str(item["message"]))
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------ input
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        y = int(event.position().y())
+        self.setToolTip(self._tooltip_at(y))
+        row = self._row_at(y)
+        if row != self._hover:
+            self._hover = row
+            self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self._hover != -1:
+            self._hover = -1
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        pos = event.position().toPoint()
+        if self._selection_mode and self._header_check_rect().contains(pos):
+            self._toggle_select_all()
+            return
+        if self._selection_mode and self._header_delete_rect().contains(pos):
+            self.deleteAllRequested.emit()
+            return
+        row = self._row_at(pos.y())
+        if row < 0:
+            return
+        top = self.HEADER_H + row * self.ROW_H
+        if self._dots_rect(top).contains(pos):
+            self._show_row_menu(row, pos)
+            return
+        modifiers = event.modifiers()
+        ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        if shift:
+            start, end = sorted((self._anchor, row))
+            self._selected = set(range(start, end + 1))
+        elif ctrl:
+            if row in self._selected:
+                self._selected.discard(row)
+            else:
+                self._selected.add(row)
+            self._anchor = row
+        else:
+            self._selected = {row}
+            self._anchor = row
+        self.update()
+        self.selectionChanged.emit()
+
+
+def _elide(metrics, text: str, width: int) -> str:
+    if metrics.horizontalAdvance(text) <= width:
+        return text
+    while text and metrics.horizontalAdvance(text + "…") > width:
+        text = text[:-1]
+    return text + "…"
+
+
+# --------------------------------------------------------------------------
+# Before / after comparison
+# --------------------------------------------------------------------------
+
+class CompareSlider(QWidget):
+    """Continuous before/after page scroll with zoom.
+
+    Every page is stacked vertically like a scrolling viewer.  The wheel
+    scrolls, Ctrl+wheel (or a trackpad pinch) zooms, and the divider can be
+    dragged to reveal the cleaned document on the right of it.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._before: list[QPixmap] = []
+        self._after: list[QPixmap] = []
+        self._pos = 0.5
+        self._dragging = False
+        self._bar_dragging = False
+        self._bar_grab = 0
+        self._placeholder = "No preview"
+        self._mode = "compare"
+        self._zoom = 0.5
+        self._scroll = 0.0
+        self._pad = 16
+        self._gap = 18
+        self._bar_w = 8
+        self.setMinimumSize(280, 220)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.SplitHCursor)
+
+        self._zoom_badge = QLabel("100%", self)
+        self._zoom_badge.setObjectName("zoomBadge")
+        self._zoom_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._zoom_badge.setFixedHeight(24)
+        self._zoom_badge.setFixedWidth(54)
+
+    # ------------------------------------------------------------ public
+    def set_pages(self, before: Optional[list], after: Optional[list]) -> None:
+        self._before = [p for p in (before or []) if p is not None and not p.isNull()]
+        self._after = [p for p in (after or []) if p is not None and not p.isNull()]
+        self._scroll = 0.0
+        self._update_overlays()
+        self.update()
+
+    def set_placeholder(self, text: str) -> None:
+        self._placeholder = text
+        self._before = []
+        self._after = []
+        self._scroll = 0.0
+        self._update_overlays()
+        self.update()
+
+    def set_mode(self, mode: str) -> None:
+        if mode in ("compare", "before", "after"):
+            self._mode = mode
+            self.update()
+
+    def mode(self) -> str:
+        return self._mode
+
+    def set_zoom(self, factor: float) -> None:
+        self._zoom = min(4.0, max(0.4, factor))
+        self._scroll = min(self._scroll, self._max_scroll())
+        self._update_overlays()
+        self.update()
+
+    def zoom(self) -> float:
+        return self._zoom
+
+    # ------------------------------------------------------------ layout
+    def _view_width(self) -> int:
+        return max(self.width() - 2 * self._pad - self._bar_w - 8, 40)
+
+    def _page_rects(self) -> list:
+        """Scaled rect of every page, in content coordinates."""
+        rects = []
+        if not self._before:
+            return rects
+        avail = self._view_width()
+        total_w = self.width() - self._bar_w - 4
+        y = 0
+        for index, pix in enumerate(self._before):
+            if pix.isNull():
+                continue
+            scale = avail / max(pix.width(), 1) * self._zoom
+            width = max(1, int(pix.width() * scale))
+            height = max(1, int(pix.height() * scale))
+            x = max(0, (total_w - width) // 2)
+            rects.append((QRect(x, y, width, height), index))
+            y += height + self._gap
+        return rects
+
+    def _content_height(self) -> int:
+        rects = self._page_rects()
+        if not rects:
+            return 0
+        last = rects[-1][0]
+        return last.y() + last.height()
+
+    def _max_scroll(self) -> float:
+        return float(max(0, self._content_height() + 2 * self._pad - self.height()))
+
+    def _split(self) -> int:
+        left, right = self._pad, self.width() - self._pad
+        return int(left + (right - left) * self._pos)
+
+    # ------------------------------------------------------------ overlays
+    def _update_overlays(self) -> None:
+        has_pages = bool(self._before)
+        self._zoom_badge.setVisible(has_pages and abs(self._zoom - 1.0) > 0.01)
+        self._zoom_badge.setText(f"{round(self._zoom * 100)}%")
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        self._scroll = min(self._scroll, self._max_scroll())
+        margin = 12
+        self._zoom_badge.move((self.width() - self._zoom_badge.width()) // 2,
+                              self.height() - self._zoom_badge.height() - margin)
+
+    # ------------------------------------------------------------ painting
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if not self._before:
+            painter.setPen(_color("#71717A"))
+            painter.setFont(_font(13))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._placeholder)
+            painter.end()
+            return
+
+        rects = self._page_rects()
+        viewport = QRect(self._pad, self._pad,
+                         self.width() - 2 * self._pad,
+                         self.height() - 2 * self._pad)
+        show_before = self._mode in ("compare", "before") or not self._after
+        show_after = self._mode in ("compare", "after") and bool(self._after)
+        split = self._split()
+
+        painter.save()
+        painter.setClipRect(viewport)
+        painter.translate(0, self._pad - int(self._scroll))
+        top = int(self._scroll) - self._pad
+        bottom = top + self.height()
+        for rect, index in rects:
+            if rect.bottom() < top or rect.top() > bottom:
+                continue
+            y0 = max(rect.y(), top)
+            y1 = min(rect.bottom(), bottom)
+            if y1 <= y0:
+                continue
+            # Draw one pixel past the page edges and clip back to the page.
+            # The smooth-scaled edge pixels then never blend with the dark
+            # background, which used to leave a black hairline around the
+            # before side of the split.
+            draw_rect = rect.adjusted(-1, -1, 1, 1)
+            if show_before:
+                painter.save()
+                clip = QRect(viewport.x(), y0, viewport.width(), y1 - y0)
+                if show_after:
+                    clip.setRight(split)
+                painter.setClipRect(clip)
+                painter.drawPixmap(draw_rect, self._before[index])
+                painter.restore()
+            if not show_after or index >= len(self._after):
+                continue
+            if show_before:
+                if split >= rect.right():
+                    continue
+                clip = QRect(split, y0, rect.right() - split + 1, y1 - y0)
+            else:
+                clip = QRect(rect.x(), y0, rect.width(), y1 - y0)
+            painter.save()
+            painter.setClipRect(clip)
+            painter.drawPixmap(draw_rect, self._after[index])
+            painter.restore()
+        painter.restore()
+
+        if show_before and show_after:
+            self._draw_divider(painter, viewport, split)
+        if show_before:
+            self._draw_chip(painter, "Before", left=True, viewport=viewport)
+        if show_after:
+            self._draw_chip(painter, "After", left=False, viewport=viewport)
+        self._draw_scrollbar(painter)
+        painter.end()
+
+    def _draw_chip(self, painter: QPainter, text: str, left: bool,
+                   viewport: QRect) -> None:
+        painter.setFont(_font(11, 500))
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(text) + 16
+        height = metrics.height() + 8
+        x = viewport.x() + 12 if left else viewport.right() - width - 12
+        rect = QRect(x, viewport.y() + 12, width, height)
+        painter.setPen(QPen(_color("rgba(255,255,255,0.12)"), 1))
+        painter.setBrush(_color("rgba(17,17,17,0.90)"))
+        painter.drawRoundedRect(rect, 4, 4)
+        painter.setPen(_color("#FAFAFA"))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _draw_divider(self, painter: QPainter, viewport: QRect, split: int) -> None:
+        painter.setPen(QPen(_color("rgba(255,255,255,0.85)"), 1))
+        painter.drawLine(split, viewport.y(), split, viewport.bottom())
+
+        handle = QRect(split - 16, viewport.center().y() - 24, 32, 48)
+        painter.setPen(QPen(_color("rgba(255,255,255,0.20)"), 1))
+        painter.setBrush(_color("rgba(17,17,17,0.95)"))
+        painter.drawRoundedRect(handle, 6, 6)
+
+        cx, cy = handle.center().x(), handle.center().y()
+        chevrons = QPainterPath()
+        chevrons.moveTo(cx - 6, cy - 5)
+        chevrons.lineTo(cx - 10, cy)
+        chevrons.lineTo(cx - 6, cy + 5)
+        chevrons.moveTo(cx + 6, cy - 5)
+        chevrons.lineTo(cx + 10, cy)
+        chevrons.lineTo(cx + 6, cy + 5)
+        pen = QPen(_color("#FAFAFA"), 1.4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(chevrons)
+
+    # ------------------------------------------------------------ scrollbar
+    def _scrollbar_track(self) -> QRect:
+        return QRect(self.width() - self._bar_w - 6, self._pad, self._bar_w,
+                     self.height() - 2 * self._pad)
+
+    def _scrollbar_thumb(self) -> QRect:
+        track = self._scrollbar_track()
+        maximum = self._max_scroll()
+        if maximum <= 0 or track.height() <= 0:
+            return QRect()
+        view = self.height() - 2 * self._pad
+        total = view + maximum
+        height = max(30, int(track.height() * view / total))
+        y = track.y() + int((track.height() - height) * (self._scroll / maximum))
+        return QRect(track.x(), y, track.width(), height)
+
+    def _draw_scrollbar(self, painter: QPainter) -> None:
+        thumb = self._scrollbar_thumb()
+        if thumb.isEmpty():
+            return
+        base = QColor(theme.current_palette()["secondary"])
+        track = QColor(base)
+        track.setAlphaF(0.12)
+        grip = QColor(base)
+        grip.setAlphaF(0.45 if self._bar_dragging else 0.25)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(track)
+        painter.drawRoundedRect(self._scrollbar_track().adjusted(2, 0, -2, 0), 2, 2)
+        painter.setBrush(grip)
+        painter.drawRoundedRect(thumb.adjusted(2, 0, -2, 0), 2, 2)
+
+    # ------------------------------------------------------------ input
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if not self._before:
+            return
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            factor = 1.1 if event.angleDelta().y() > 0 else 1 / 1.1
+            self.set_zoom(self._zoom * factor)
+            return
+        delta = event.pixelDelta().y()
+        if not delta:
+            delta = event.angleDelta().y()
+        self._scroll = min(max(self._scroll - delta, 0.0), self._max_scroll())
+        self.update()
+
+    def event(self, ev) -> bool:  # noqa: N802 - Qt naming
+        if (ev.type() == QEvent.Type.NativeGesture
+                and ev.gestureType() == Qt.NativeGestureType.ZoomNativeGesture):
+            if self._before:
+                self.set_zoom(self._zoom * (1.0 + ev.value()))
+            return True
+        return super().event(ev)
+
+    def _set_from_x(self, x: int) -> None:
+        left, right = self._pad, self.width() - self._pad
+        if right <= left:
+            return
+        self._pos = min(1.0, max(0.0, (x - left) / (right - left)))
+        self.update()
+
+    def _scroll_from_bar(self, y: int) -> None:
+        track = self._scrollbar_track()
+        thumb = self._scrollbar_thumb()
+        if thumb.isEmpty() or track.height() <= thumb.height():
+            return
+        offset = min(max(y - self._bar_grab - track.y(), 0),
+                     track.height() - thumb.height())
+        self._scroll = offset / (track.height() - thumb.height()) * self._max_scroll()
+        self.update()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        x, y = int(event.position().x()), int(event.position().y())
+        thumb = self._scrollbar_thumb()
+        if not thumb.isEmpty() and x >= thumb.x() - 4:
+            self._bar_dragging = True
+            if thumb.contains(x, y):
+                self._bar_grab = y - thumb.y()
+            else:
+                self._bar_grab = thumb.height() // 2
+                self._scroll_from_bar(y)
+            self.update()
+            return
+        self._dragging = True
+        self._set_from_x(x)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        x, y = int(event.position().x()), int(event.position().y())
+        if self._dragging:
+            self._set_from_x(x)
+        elif self._bar_dragging:
+            self._scroll_from_bar(y)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = False
+            self._bar_dragging = False
+            self.update()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        key = event.key()
+        page = self.height() - 2 * self._pad
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_PageUp,
+                   Qt.Key.Key_PageDown, Qt.Key.Key_Home, Qt.Key.Key_End):
+            if key == Qt.Key.Key_Up:
+                delta = -60
+            elif key == Qt.Key.Key_Down:
+                delta = 60
+            elif key == Qt.Key.Key_PageUp:
+                delta = -page
+            elif key == Qt.Key.Key_PageDown:
+                delta = page
+            elif key == Qt.Key.Key_Home:
+                delta = -self._max_scroll()
+            else:
+                delta = self._max_scroll()
+            self._scroll = min(max(self._scroll + delta, 0.0), self._max_scroll())
+            self.update()
+        elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            step = -0.03 if key == Qt.Key.Key_Left else 0.03
+            self._pos = min(1.0, max(0.0, self._pos + step))
+            self.update()
+        else:
+            super().keyPressEvent(event)
+
+
+# --------------------------------------------------------------------------
+# Preview panel
+# --------------------------------------------------------------------------
+
+class PreviewPanel(QWidget):
+    """Continuous page preview with a before/after comparison slider."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.compare = CompareSlider()
+        outer.addWidget(self.compare, 1)
+        self.clear("Select a PDF to preview it.")
+
+    def set_mode(self, mode: str) -> None:
+        self.compare.set_mode(mode)
+
+    def clear(self, message: str = "No preview") -> None:
+        self.compare.set_placeholder(message)
+
+    def set_images(self, before: Optional[list], after: Optional[list]) -> None:
+        self.compare.set_pages(before, after)

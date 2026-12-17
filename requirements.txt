@@ -1,0 +1,9 @@
+# Core dependencies
+pikepdf>=9.0
+PyMuPDF>=1.24
+PySide6>=6.6
+opencv-python-headless>=4.9
+
+# Optional: enables the "Add OCR text layer" option in the app
+# (also needs Tesseract and Ghostscript installed on the system)
+# ocrmypdf>=16

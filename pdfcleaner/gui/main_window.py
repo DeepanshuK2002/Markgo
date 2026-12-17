@@ -1,0 +1,1236 @@
+"""Main window of the offline PDF cleaner (wireframe home page)."""
+from __future__ import annotations
+
+import io
+import sys
+import tempfile
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import (
+    Qt, QEvent, QThread, QTimer, QSize, QUrl, QVariantAnimation, QRectF, Signal,
+)
+from PySide6.QtGui import (
+    QAction, QActionGroup, QColor, QDesktopServices, QFontMetrics, QIcon,
+    QKeySequence, QPainter, QPen, QPixmap, QCursor,
+)
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
+    QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
+    QSplitter, QSplitterHandle, QToolButton, QToolTip, QVBoxLayout, QWidget,
+    QWidgetAction,
+)
+
+from ..core.analysis import analyze_pdf
+from ..core.batch import BatchProcessor, BatchReport, Job
+from ..core.engine import clean_pdf
+from ..core.models import CleanOptions, DocumentAnalysis
+from ..core.ocr import ocr_available
+from ..core.preview import page_count, render_pages
+from . import theme
+from .widgets import (
+    FileList, PreviewPanel, Push3DButton, human_size,
+)
+
+
+def _png_bytes(image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _system_prefers_dark() -> bool:
+    """Best-effort read of the OS colour scheme (Windows registry first)."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            try:
+                value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+                return value == 0
+            finally:
+                key.Close()
+        except Exception:
+            return True
+    return True
+
+
+class PreviewWorker(QThread):
+    """Analyse one file and render its pages for the before/after preview."""
+
+    ready = Signal(int, str, object, object, object)
+
+    def __init__(self, token: int, path: Path, options: CleanOptions,
+                 parent=None):
+        super().__init__(parent)
+        self.token = token
+        self.path = path
+        self.options = options
+
+    def run(self) -> None:  # noqa: D401 - Qt entry point
+        try:
+            analysis = analyze_pdf(self.path)
+            before = [_png_bytes(image) for image in render_pages(self.path)]
+            after = None
+            if analysis.ok:
+                with tempfile.TemporaryDirectory() as tmp:
+                    out = Path(tmp) / "preview.pdf"
+                    result = clean_pdf(self.path, out, self.options, verify=False)
+                    if result.ok:
+                        after = [_png_bytes(image) for image in render_pages(out)]
+            self.ready.emit(self.token, "", analysis, before, after)
+        except Exception as exc:  # pragma: no cover - defensive
+            self.ready.emit(self.token, str(exc), None, None, None)
+
+
+class BatchWorker(QThread):
+    """Runs the batch processor and forwards progress to the GUI."""
+
+    jobChanged = Signal(int, str, str)
+    progress = Signal(int, int, int)
+    finishedReport = Signal(object)
+
+    def __init__(self, jobs: list[Job], out_dir: Path, options: CleanOptions,
+                 add_ocr: bool, parent=None):
+        super().__init__(parent)
+        self.jobs = jobs
+        self.out_dir = out_dir
+        self.options = options
+        self.add_ocr = add_ocr
+
+    def run(self) -> None:  # noqa: D401 - Qt entry point
+        index = {id(job): i for i, job in enumerate(self.jobs)}
+        processor = BatchProcessor(self.out_dir, self.options, self.add_ocr)
+
+        def on_job(job: Job) -> None:
+            self.jobChanged.emit(index[id(job)], job.status, job.message)
+
+        def on_progress(job: Job, page: int, total: int) -> None:
+            self.progress.emit(index[id(job)], page, total)
+
+        report = processor.run(self.jobs, on_job=on_job, on_progress=on_progress)
+        self.finishedReport.emit(report)
+
+
+class _TitleBar(QWidget):
+    """Title bar of the frameless window: drag to move, double-click to zoom."""
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self.window().windowHandle()
+            if handle is not None and hasattr(handle, "startSystemMove"):
+                handle.startSystemMove()
+                return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        window = self.window()
+        if hasattr(window, "_toggle_maximized"):
+            window._toggle_maximized()
+        super().mouseDoubleClickEvent(event)
+
+
+class _DropHeader(QFrame):
+    """Drop-target frame with a hand-painted dashed outline.
+
+    Qt's stylesheet renderer can drop the top edge of a dashed rounded
+    border, so the outline is drawn here instead of in QSS.
+    """
+
+    RADIUS = 8
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(theme.current_palette()["secondary"])
+        color.setAlphaF(0.45)
+        pen = QPen(color, 1)
+        pen.setStyle(Qt.PenStyle.CustomDashLine)
+        pen.setDashPattern([3.0, 3.0])
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(
+            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+            self.RADIUS, self.RADIUS)
+        painter.end()
+
+
+class _MenuTickRow(QWidget):
+    """Menu row with the label on the left and the tick on the right margin."""
+
+    activated = Signal()
+    HEIGHT = 28
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._checked = False
+        self._hover = False
+        self._tick = QPixmap(
+            str(theme.asset_path("assets", "icons", "check.svg")))
+        self.setFixedHeight(self.HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def set_checked(self, checked: bool) -> None:
+        self._checked = bool(checked)
+        self.update()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        return QSize(190, self.HEIGHT)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            menu = self.window()
+            self.activated.emit()
+            if isinstance(menu, QMenu):
+                menu.close()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme.current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p["hover"]))
+            painter.drawRoundedRect(self.rect(), 4, 4)
+        painter.setFont(theme.base_font(True))
+        painter.setPen(QColor(p["primary"]))
+        painter.drawText(
+            self.rect().adjusted(10, 0, -10, 0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
+        if self._checked and not self._tick.isNull():
+            tick = self._tick.scaled(
+                14, 14, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            painter.drawPixmap(self.width() - 10 - tick.width(),
+                               (self.height() - tick.height()) // 2, tick)
+        painter.end()
+
+
+class _SidebarHandle(QSplitterHandle):
+    """Hairline divider between preview and sidebar."""
+
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self.setCursor(Qt.CursorShape.SplitHCursor)
+        self._opacity = 1.0
+
+    def set_line_opacity(self, value) -> None:
+        self._opacity = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(theme.current_palette()["border"])
+        color.setAlphaF(self._opacity)
+        painter.setPen(QPen(color, 1))
+        x = self.width() // 2
+        painter.drawLine(x, 0, x, self.height())
+        painter.end()
+
+
+class _Splitter(QSplitter):
+    def createHandle(self) -> QSplitterHandle:  # noqa: N802 - Qt naming
+        return _SidebarHandle(self.orientation(), self)
+
+
+class _ChromeButton(QToolButton):
+    """Window-control button with a fixed hit area and a container-only glow.
+
+    The glyph itself never changes on hover: no recolouring, opacity or
+    scaling. Only a soft rounded halo is painted *behind* the icon, so the
+    SVG stays crisp and perfectly centred at all times.
+    """
+
+    SIZE = 32
+    ICON = 20
+
+    def __init__(self, icon_name: str, parent=None, glow_color: str = "#A1A1AA"):
+        super().__init__(parent)
+        self.setObjectName("chromeBtn")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setIconSize(QSize(self.ICON, self.ICON))
+        self._glow_color = QColor(glow_color)
+        self._glow = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(theme.MOTION["duration"])
+        self._anim.setEasingCurve(theme.MOTION["easing"])
+        self._anim.valueChanged.connect(self._set_glow)
+        self.set_icon_name(icon_name)
+
+    def set_icon_name(self, icon_name: str) -> None:
+        # The bundled SVGs already carry the #A1A1AA stroke, so Qt's SVG
+        # engine rasterises them at the exact requested size and DPR
+        # instead of tinting a pre-rendered pixmap (which blurs strokes).
+        self.setIcon(QIcon(str(theme.asset_path("assets", "icons", icon_name))))
+
+    def _set_glow(self, value) -> None:
+        self._glow = float(value)
+        self.update()
+
+    def _animate(self, target: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._glow)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._animate(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._animate(0.0)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self._glow > 0.01:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            base = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+            # Concentric translucent rounded rects approximate a soft halo
+            # without blur, and stay fully inside the widget (no clipping).
+            for grow, alpha in ((2.0, 0.05), (1.0, 0.08), (0.0, 0.13)):
+                rect = base.adjusted(-grow, -grow, grow, grow)
+                color = QColor(self._glow_color)
+                color.setAlphaF(alpha * self._glow)
+                painter.setBrush(color)
+                painter.drawRoundedRect(rect, 8, 8)
+            painter.end()
+        super().paintEvent(event)
+
+
+class _GlowButton(QToolButton):
+    """Icon button that grows a soft accent glow on hover."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._glow = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(theme.MOTION["duration"])
+        self._anim.setEasingCurve(theme.MOTION["easing"])
+        self._anim.valueChanged.connect(self._set_glow)
+
+    def _set_glow(self, value) -> None:
+        self._glow = float(value)
+        self.update()
+
+    def _animate(self, target: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._glow)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._animate(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._animate(0.0)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self._glow > 0.01:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            base = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+            # Concentric translucent rounded rects = a clearly visible
+            # container glow that stays fully inside the widget.
+            for grow, alpha in ((2.0, 0.10), (1.0, 0.16), (0.0, 0.24)):
+                rect = base.adjusted(-grow, -grow, grow, grow)
+                color = QColor(235, 91, 0)
+                color.setAlphaF(alpha * self._glow)
+                painter.setBrush(color)
+                painter.drawRoundedRect(rect, 7, 7)
+            ring = QPen(QColor(235, 91, 0, int(150 * self._glow)), 1)
+            painter.setPen(ring)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(base.adjusted(-2, -2, 2, 2), 8, 8)
+            painter.end()
+        super().paintEvent(event)
+
+
+class MainWindow(QMainWindow):
+    EDGE = 6  # resize border of the frameless window
+    MAX_IMPORT = 10  # PDFs accepted per import (dialog, drop or picker)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Markgo")
+        for _name in ("app.png", "app.ico"):
+            _logo = theme.asset_path("assets", "icons", _name)
+            if _logo.exists():
+                self.setWindowIcon(QIcon(str(_logo)))
+                break
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self.resize(1280, 760)
+        self.setMinimumSize(980, 640)
+        self.setAcceptDrops(True)
+
+        self._dark = True  # resolved from the theme mode in _apply_theme
+        self._theme_mode = "auto"  # dark / light / auto (system default)
+        self._maxed = False
+        self._restore_geo = None
+        self._doc_title = ""
+        self._sidebar_sizes: list[int] = []
+        self._download_mode = False
+        self._page_number_position = "bottom-center"
+        self._warning_anim = None
+
+        self._paths: list[Path] = []
+        self._analyses: dict[Path, DocumentAnalysis] = {}
+        self._output_dir: Optional[Path] = None
+        self._user_picked_output = False
+        self._preview_token = 0
+        self._preview_worker: Optional[PreviewWorker] = None
+        self._batch_worker: Optional[BatchWorker] = None
+        self._jobs: list[Job] = []
+
+        self._build_ui()
+        self._apply_theme()
+
+        hints = QApplication.instance().styleHints()
+        if hints is not None and hasattr(hints, "colorSchemeChanged"):
+            hints.colorSchemeChanged.connect(self._system_scheme_changed)
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        central = QWidget()
+        central.setObjectName("pageRoot")
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # ---- main content: preview left, controls right -------------------
+        content = QWidget()
+        content_layout = QHBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+
+        self._splitter = _Splitter(Qt.Orientation.Horizontal)
+        self._splitter.setHandleWidth(8)
+        self._splitter.setChildrenCollapsible(False)
+
+        self.preview = PreviewPanel()
+        self._splitter.addWidget(self.preview)
+
+        side = QWidget()
+        side.setObjectName("sidePanel")
+        side.setMinimumWidth(340)
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(24, 20, 24, 20)
+        side_layout.setSpacing(16)
+
+        drop_header = _DropHeader()
+        drop_header.setObjectName("dropHeader")
+        drop_head = QHBoxLayout(drop_header)
+        drop_head.setContentsMargins(14, 10, 12, 10)
+        drop_head.setSpacing(12)
+        drop_text = QVBoxLayout()
+        drop_text.setSpacing(2)
+        drop_title = QLabel("Drop PDF here")
+        drop_title.setObjectName("dropTitle")
+        drop_sub = QLabel("Offline · Local First")
+        drop_sub.setObjectName("hint")
+        drop_text.addWidget(drop_title)
+        drop_text.addWidget(drop_sub)
+        drop_head.addLayout(drop_text, 1)
+        self.add_btn = Push3DButton("Add PDFs")
+        self.add_btn.setObjectName("addPdfs3d")
+        self.add_btn.clicked.connect(self._choose_files)
+        drop_head.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        side_layout.addWidget(drop_header)
+
+        self.file_list = FileList()
+        self.file_list.setVisible(False)
+        self.file_list.selectionChanged.connect(self._selection_changed)
+        self.file_list.removeRequested.connect(self._remove_rows)
+        self.file_list.openFolderRequested.connect(self._open_in_folder)
+        self.file_list.deleteAllRequested.connect(self._delete_all)
+        side_layout.addWidget(self.file_list)
+        side_layout.addStretch(1)
+
+        self.warning_label = QLabel("")
+        self.warning_label.setObjectName("sideWarning")
+        self.warning_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.warning_label.setWordWrap(True)
+        self.warning_label.setVisible(False)
+        side_layout.addWidget(self.warning_label)
+        side_layout.addStretch(1)
+
+        self._warning_timer = QTimer(self)
+        self._warning_timer.setSingleShot(True)
+        self._warning_timer.timeout.connect(self._hide_warning)
+
+        bottom_bar = QFrame()
+        bottom_bar.setObjectName("bottomBar")
+        bottom_bar.setFrameShape(QFrame.Shape.NoFrame)
+        bottom_layout = QVBoxLayout(bottom_bar)
+        bottom_layout.setContentsMargins(0, 14, 0, 0)
+        bottom_layout.setSpacing(10)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        bottom_layout.addWidget(self.progress)
+
+        self.clean_btn = Push3DButton("Clean PDFs", variant="red")
+        self.clean_btn.setFixedHeight(50)
+        self.clean_btn.clicked.connect(self._clean_clicked)
+        bottom_layout.addWidget(self.clean_btn)
+
+        side_layout.addWidget(bottom_bar)
+        self._splitter.addWidget(side)
+
+        self._splitter.setStretchFactor(0, 7)
+        self._splitter.setStretchFactor(1, 3)
+        self._splitter.setSizes([860, 440])
+        content_layout.addWidget(self._splitter, 1)
+
+        # ---- settings menu (gear) ---------------------------------------
+        self._build_settings_menu()
+
+        # ---- title bar: logo, name, document title, settings, chrome -----
+        header = self._build_title_bar()
+        layout.addWidget(header)
+
+        line = QFrame()
+        line.setObjectName("sep")
+        line.setFixedHeight(1)
+        layout.addWidget(line)
+
+        layout.addWidget(content, 1)
+
+        # divider toggle: an overlay button so it stays visible when the
+        # sidebar is collapsed (the splitter handle itself is hidden then)
+        self.divider_btn = _GlowButton(content)
+        self.divider_btn.setObjectName("dividerBtn")
+        self.divider_btn.setFixedSize(30, 30)
+        self.divider_btn.setIcon(self._icon("panel-right.svg"))
+        self.divider_btn.setIconSize(QSize(18, 18))
+        self.divider_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.divider_btn.clicked.connect(self._toggle_sidebar)
+        self.divider_btn.raise_()
+        self._splitter.installEventFilter(self)
+        self._splitter.splitterMoved.connect(lambda *_: self._position_divider_button())
+
+        add_action = QAction(self)
+        add_action.setShortcut(QKeySequence.StandardKey.Open)
+        add_action.triggered.connect(self._choose_files)
+        self.addAction(add_action)
+
+        self._update_output_actions()
+        QTimer.singleShot(0, self._position_divider_button)
+
+    def _build_title_bar(self) -> QWidget:
+        header = _TitleBar()
+        header.setObjectName("titleBar")
+        header.setFixedHeight(40)
+        bar = QHBoxLayout(header)
+        bar.setContentsMargins(24, 0, 12, 0)
+        bar.setSpacing(8)
+
+        logo = QLabel()
+        logo_pix = self._icon("logo.svg").pixmap(24, 24)
+        if not logo_pix.isNull():
+            logo.setPixmap(logo_pix)
+        logo.setFixedSize(24, 24)
+        bar.addWidget(logo)
+
+        app_name = QLabel("Markgo")
+        app_name.setObjectName("appName")
+        bar.addWidget(app_name)
+
+        # separator after the app name: only while a preview file is open
+        self._title_sep = QFrame()
+        self._title_sep.setObjectName("vsep")
+        self._title_sep.setFixedSize(1, 18)
+        self._title_sep.setVisible(False)
+        bar.addSpacing(4)
+        bar.addWidget(self._title_sep)
+        bar.addSpacing(4)
+
+        self.doc_label = QLabel("")
+        self.doc_label.setObjectName("docName")
+        bar.addWidget(self.doc_label, 1)
+
+        gear = _ChromeButton("settings.svg", glow_color="#F59E0B")
+        gear.setMenu(self.settings_menu)
+        gear.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        bar.addWidget(gear)
+
+        settings_sep = QFrame()
+        settings_sep.setObjectName("vsep")
+        settings_sep.setFixedSize(1, 18)
+        bar.addWidget(settings_sep)
+        bar.addSpacing(6)
+
+        self._min_btn = _ChromeButton("minimize.svg")
+        self._min_btn.clicked.connect(self.showMinimized)
+        bar.addWidget(self._min_btn)
+
+        self._max_btn = _ChromeButton("maximize.svg")
+        self._max_btn.clicked.connect(self._toggle_maximized)
+        bar.addWidget(self._max_btn)
+
+        self._close_btn = _ChromeButton("close.svg", glow_color="#EF4444")
+        self._close_btn.clicked.connect(self.close)
+        bar.addWidget(self._close_btn)
+        return header
+
+    def _icon(self, name: str) -> QIcon:
+        """Load a bundled SVG icon from the assets folder."""
+        return QIcon(str(theme.asset_path("assets", "icons", name)))
+
+    def _build_settings_menu(self) -> None:
+        self.settings_menu = QMenu(self)
+        self.settings_menu.setObjectName("settingsMenu")
+
+        self.output_info_action = self.settings_menu.addAction("No output folder")
+        self.output_info_action.setEnabled(False)
+        self.output_action = self.settings_menu.addAction("Choose output folder…")
+        self.output_action.triggered.connect(self._choose_output)
+        self.open_output_action = self.settings_menu.addAction("Open output folder")
+        self.open_output_action.triggered.connect(self._open_output_folder)
+        self.open_output_action.setEnabled(False)
+        self.settings_menu.addSeparator()
+
+        self.option_actions: dict[str, QAction] = {}
+        remove_menu = self.settings_menu.addMenu("Remove artifacts")
+        for kind, text, default in (
+            ("artifact", "Watermark layers", True),
+            ("overlay_image", "Banner images", True),
+            ("annotation", "Watermark annotations", True),
+            ("stamp", "Full-page stamps", True),
+            ("ocg", "Optional-content layers", True),
+            ("text", "Repeated text", True),
+            ("header", "Page headers", True),
+            ("footer", "Page footers", True),
+            ("hyperlink", "Hyperlinks", False),
+            ("link_text", "Connected link text", False),
+        ):
+            action = remove_menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(default)
+            action.toggled.connect(self._options_changed)
+            self.option_actions[kind] = action
+
+        self.remove_selected_action = self.settings_menu.addAction(
+            "Remove selected files")
+        self.remove_selected_action.triggered.connect(self._remove_selected)
+        self.settings_menu.addSeparator()
+
+        self.ocr_action = self.settings_menu.addAction("Add OCR text layer")
+        self.ocr_action.setCheckable(True)
+        self.ocr_action.setEnabled(ocr_available())
+        if not ocr_available():
+            self.ocr_action.setToolTip(
+                "OCRmyPDF is not installed - OCR is optional and stays off")
+        self.settings_menu.addSeparator()
+
+        page_menu = self.settings_menu.addMenu("Page numbers")
+        self.page_number_action = page_menu.addAction("Add page numbers")
+        self.page_number_action.setCheckable(True)
+        self.page_number_action.toggled.connect(self._options_changed)
+        page_menu.addSeparator()
+        position_group = QActionGroup(self)
+        position_group.setExclusive(True)
+        self.position_actions: dict[str, QAction] = {}
+        for key, label in (
+            ("bottom-center", "Bottom center"),
+            ("bottom-right", "Bottom right"),
+            ("bottom-left", "Bottom left"),
+            ("top-center", "Top center"),
+            ("top-right", "Top right"),
+            ("top-left", "Top left"),
+        ):
+            action = page_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key == "bottom-center")
+            action.triggered.connect(
+                lambda _checked=False, k=key: self._set_page_number_position(k))
+            position_group.addAction(action)
+            self.position_actions[key] = action
+        self.settings_menu.addSeparator()
+
+        self.mode_actions: dict[str, QAction] = {}
+        mode_menu = self.settings_menu.addMenu("Preview mode")
+        mode_group = QActionGroup(self)
+        mode_group.setExclusive(True)
+        for key, label in (("compare", "Compare"), ("before", "Before"),
+                           ("after", "After")):
+            action = mode_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key == "compare")
+            action.triggered.connect(
+                lambda _checked=False, k=key: self.preview.set_mode(k))
+            mode_group.addAction(action)
+            self.mode_actions[key] = action
+        self.settings_menu.addSeparator()
+
+        for text, factor in (("Zoom in", 1.15), ("Zoom out", 1 / 1.15),
+                             ("Fit page", 0.0)):
+            action = self.settings_menu.addAction(text)
+            action.triggered.connect(
+                lambda _checked=False, f=factor: self._zoom_preview(f))
+
+        self.settings_menu.addSeparator()
+        appearance_menu = self.settings_menu.addMenu("Appearance")
+        appearance_group = QActionGroup(self)
+        appearance_group.setExclusive(True)
+        self.theme_actions: dict[str, QAction] = {}
+        for key, label in (("auto", "System (auto)"), ("dark", "Dark"),
+                           ("light", "Light")):
+            action = appearance_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key == self._theme_mode)
+            action.triggered.connect(
+                lambda _checked=False, k=key: self._set_theme_mode(k))
+            appearance_group.addAction(action)
+            self.theme_actions[key] = action
+
+        self.sidebar_action = QAction("Show sidebar", self)
+        self.sidebar_action.setCheckable(True)
+        self.sidebar_action.setChecked(True)
+        self.sidebar_action.toggled.connect(self._set_sidebar_visible)
+        # Custom row so the tick sits on the right margin instead of the
+        # native left indicator column.
+        self.sidebar_row = _MenuTickRow("Show sidebar", self)
+        self.sidebar_row.set_checked(True)
+        self.sidebar_row.activated.connect(self._toggle_sidebar)
+        self.sidebar_action.toggled.connect(self.sidebar_row.set_checked)
+        sidebar_row_action = QWidgetAction(self.settings_menu)
+        sidebar_row_action.setDefaultWidget(self.sidebar_row)
+        self.settings_menu.addAction(sidebar_row_action)
+
+    # --------------------------------------------------------------- theme
+    def _apply_theme(self) -> None:
+        self._dark = self._resolve_dark()
+        theme.set_dark(self._dark)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(theme.stylesheet(self._dark))
+            app.setPalette(theme.qt_palette(self._dark))
+            app.setFont(theme.base_font(self._dark))
+        self.update()
+
+    def _resolve_dark(self) -> bool:
+        if self._theme_mode == "dark":
+            return True
+        if self._theme_mode == "light":
+            return False
+        hints = QApplication.instance().styleHints()
+        scheme = hints.colorScheme() if hasattr(hints, "colorScheme") else None
+        if scheme is not None:
+            if scheme == getattr(Qt.ColorScheme, "Light", None):
+                return False
+            if scheme == getattr(Qt.ColorScheme, "Dark", None):
+                return True
+        return _system_prefers_dark()
+
+    def _set_theme_mode(self, mode: str) -> None:
+        if mode not in ("auto", "dark", "light"):
+            return
+        self._theme_mode = mode
+        self._apply_theme()
+
+    def _system_scheme_changed(self, *_args) -> None:
+        if self._theme_mode == "auto":
+            self._apply_theme()
+
+    # ------------------------------------------------------------- helpers
+    def _options(self) -> CleanOptions:
+        options = CleanOptions()
+        for kind, action in self.option_actions.items():
+            setattr(options, kind, action.isChecked())
+        options.page_numbers = self.page_number_action.isChecked()
+        options.page_number_position = self._page_number_position
+        return options
+
+    def _set_page_number_position(self, position: str) -> None:
+        self._page_number_position = position
+        self._options_changed()
+
+    def _set_doc_title(self, text: str) -> None:
+        self._doc_title = text or ""
+        self._update_doc_label()
+
+    def _update_doc_label(self) -> None:
+        sep = getattr(self, "_title_sep", None)
+        if sep is not None:
+            sep.setVisible(bool(self._doc_title))
+        if not self._doc_title:
+            self.doc_label.setText("")
+            self.doc_label.setToolTip("")
+            return
+        width = max(self.doc_label.width() - 8, 40)
+        metrics = QFontMetrics(self.doc_label.font())
+        self.doc_label.setText(
+            metrics.elidedText(self._doc_title, Qt.TextElideMode.ElideMiddle, width))
+        self.doc_label.setToolTip(self._doc_title)
+
+    def _update_output_actions(self) -> None:
+        if self._output_dir:
+            self.output_info_action.setText(f"Saving to: {self._output_dir}")
+            self.open_output_action.setEnabled(self._output_dir.exists())
+        else:
+            self.output_info_action.setText("No output folder chosen")
+            self.open_output_action.setEnabled(False)
+
+    def _toggle_sidebar(self) -> None:
+        self.sidebar_action.setChecked(not self.sidebar_action.isChecked())
+
+    def _set_sidebar_visible(self, visible: bool) -> None:
+        sidebar = self._splitter.widget(1)
+        handle = self._splitter.handle(1)
+        if visible:
+            sidebar.setVisible(True)
+            if self._sidebar_sizes:
+                self._splitter.setSizes(self._sidebar_sizes)
+            self._fade_widget(sidebar, 0.0, 1.0, show=True, handle=handle)
+            self._position_divider_button()
+        else:
+            self._sidebar_sizes = self._splitter.sizes()
+            anim = self._fade_widget(sidebar, 1.0, 0.0, show=False, handle=handle)
+            if anim is not None:
+                anim.finished.connect(self._sidebar_hidden)
+            else:
+                self._sidebar_hidden()
+        self.sidebar_action.blockSignals(True)
+        self.sidebar_action.setChecked(visible)
+        self.sidebar_action.blockSignals(False)
+        row = getattr(self, "sidebar_row", None)
+        if row is not None:
+            row.set_checked(visible)
+        self._update_divider_button()
+        QTimer.singleShot(0, self._position_divider_button)
+
+    def _sidebar_hidden(self) -> None:
+        self._splitter.widget(1).setVisible(False)
+        self._position_divider_button()
+
+    def _sidebar_shown(self) -> bool:
+        return self.sidebar_action.isChecked()
+
+    def _update_divider_button(self) -> None:
+        shown = self.sidebar_action.isChecked()
+        self.divider_btn.setIcon(
+            self._icon("panel-right.svg" if shown else "panel-right-open.svg"))
+
+    def _position_divider_button(self) -> None:
+        """Place the toggle in the left section, 5% in from its right edge."""
+        btn = getattr(self, "divider_btn", None)
+        if btn is None:
+            return
+        geo = self._splitter.geometry()
+        sizes = self._splitter.sizes()
+        left = sizes[0] if (self.sidebar_action.isChecked() and len(sizes) == 2) \
+            else self._splitter.width()
+        margin = int(left * 0.01)
+        x = left - btn.width() - margin
+        btn.move(geo.x() + max(0, x), geo.y() + 14)
+        btn.raise_()
+
+    def _zoom_preview(self, factor: float) -> None:
+        compare = self.preview.compare
+        compare.set_zoom(1.0 if factor == 0.0 else compare.zoom() * factor)
+
+    def _fade_widget(self, widget: QWidget, start: float, end: float,
+                     show: bool, handle=None) -> Optional[QVariantAnimation]:
+        """Cross-fade ``widget`` opacity (panel easing, 0.3s).
+
+        When ``handle`` is given, the divider hairline fades in lockstep so
+        the sidebar and its line disappear together.
+        """
+        old = widget.graphicsEffect()
+        if isinstance(old, QGraphicsOpacityEffect) and abs(old.opacity() - end) < 1e-6:
+            return None
+        if getattr(self, "_fade_anim", None) is not None:
+            self._fade_anim.stop()
+            self._fade_anim = None
+        effect = old if isinstance(old, QGraphicsOpacityEffect) \
+            else QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(effect)
+        anim = QVariantAnimation(widget)
+        anim.setStartValue(start)
+        anim.setEndValue(end)
+        anim.setDuration(theme.MOTION["duration"])
+        anim.setEasingCurve(theme.MOTION["easing"])
+        anim.valueChanged.connect(effect.setOpacity)
+        if handle is not None:
+            anim.valueChanged.connect(handle.set_line_opacity)
+        if not show:
+            anim.finished.connect(lambda: widget.setGraphicsEffect(None))
+        self._fade_anim = anim
+        anim.start()
+        return anim
+
+    def _choose_files(self) -> None:
+        names, _ = QFileDialog.getOpenFileNames(self, "Add PDFs", "", "PDF files (*.pdf)")
+        if names:
+            self.add_paths([Path(n) for n in names])
+
+    def _choose_output(self) -> None:
+        start = str(self._output_dir or (self._paths[0].parent if self._paths else Path.home()))
+        folder = QFileDialog.getExistingDirectory(self, "Choose output folder", start)
+        if folder:
+            self._output_dir = Path(folder)
+            self._user_picked_output = True
+            self._update_output_actions()
+
+    def _open_output_folder(self) -> None:
+        if self._output_dir and self._output_dir.exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._output_dir)))
+
+    def _selected_rows(self) -> list[int]:
+        return self.file_list.selected_indices()
+
+    def _selected_path(self) -> Optional[Path]:
+        rows = self._selected_rows()
+        return self._paths[rows[0]] if rows else None
+
+    def _update_table_visibility(self) -> None:
+        """The queue table only exists on screen once there is a file."""
+        self.file_list.setVisible(self.file_list.count() > 0)
+
+    def add_paths(self, paths: list[Path]) -> None:
+        added = 0
+        limited = False
+        for path in list(paths):
+            if added >= self.MAX_IMPORT:
+                limited = True
+                break
+            path = Path(path).expanduser().resolve()
+            if path.suffix.lower() != ".pdf" or not path.exists():
+                continue
+            if path in self._paths:
+                continue
+            try:
+                pages = page_count(path)
+            except Exception:
+                pages = None
+            self.file_list.add(name=path.name, pages=str(pages or "-"),
+                               size=human_size(path.stat().st_size))
+            self._paths.append(path)
+            added += 1
+        if limited:
+            QToolTip.showText(
+                self.add_btn.mapToGlobal(self.add_btn.rect().center()),
+                f"You can add up to {self.MAX_IMPORT} PDFs at a time.",
+                self.add_btn)
+        if added:
+            self._hide_warning()
+            self._reset_clean_button()
+            self._update_table_visibility()
+            if self._output_dir is None or not self._user_picked_output:
+                self._output_dir = self._paths[0].parent / "cleaned"
+                self._update_output_actions()
+            if self.file_list.current_index() < 0:
+                self.file_list.select(0)
+
+    def _remove_selected(self) -> None:
+        self._remove_rows(self._selected_rows())
+
+    def _remove_rows(self, rows: list[int]) -> None:
+        rows = [r for r in sorted(set(rows)) if 0 <= r < len(self._paths)]
+        if not rows:
+            return
+        for row in reversed(rows):
+            path = self._paths.pop(row)
+            self._analyses.pop(path, None)
+        self.file_list.remove_rows(rows)
+        self._reset_clean_button()
+        self._update_table_visibility()
+        if not self._paths:
+            self._preview_token += 1
+            self.preview.clear("Add a PDF to preview it.")
+            self._set_doc_title("")
+        elif self.file_list.current_index() < 0:
+            self.file_list.select(0)
+
+    def _delete_all(self) -> None:
+        if not self._paths:
+            return
+        self._paths.clear()
+        self._analyses.clear()
+        self.file_list.clear()
+        self._reset_clean_button()
+        self._update_table_visibility()
+        self._preview_token += 1
+        self.preview.clear("Add a PDF to preview it.")
+        self._set_doc_title("")
+
+    def _open_in_folder(self, row: int) -> None:
+        if 0 <= row < len(self._paths):
+            QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(self._paths[row].parent)))
+
+    def _options_changed(self) -> None:
+        self._refresh_preview()
+
+    # ------------------------------------------------------------ warnings
+    def _show_warning(self, text: str) -> None:
+        label = self.warning_label
+        label.setText(text)
+        label.setVisible(True)
+        effect = label.graphicsEffect()
+        if not isinstance(effect, QGraphicsOpacityEffect):
+            effect = QGraphicsOpacityEffect(label)
+            label.setGraphicsEffect(effect)
+        if self._warning_anim is not None:
+            self._warning_anim.stop()
+        anim = QVariantAnimation(self)
+        anim.setDuration(theme.MOTION["duration"])
+        anim.setStartValue(effect.opacity())
+        anim.setEndValue(1.0)
+        anim.valueChanged.connect(
+            lambda value: effect.setOpacity(float(value)))
+        self._warning_anim = anim
+        anim.start()
+        self._warning_timer.start(7000)
+
+    def _hide_warning(self) -> None:
+        self._warning_timer.stop()
+        label = getattr(self, "warning_label", None)
+        if label is None or not label.isVisible():
+            return
+        effect = label.graphicsEffect()
+        if not isinstance(effect, QGraphicsOpacityEffect):
+            label.setVisible(False)
+            return
+        if self._warning_anim is not None:
+            self._warning_anim.stop()
+        anim = QVariantAnimation(self)
+        anim.setDuration(theme.MOTION["duration_fast"])
+        anim.setStartValue(effect.opacity())
+        anim.setEndValue(0.0)
+        anim.valueChanged.connect(
+            lambda value: effect.setOpacity(float(value)))
+        anim.finished.connect(label.hide)
+        self._warning_anim = anim
+        anim.start()
+
+    # ------------------------------------------------------------- preview
+    def _selection_changed(self) -> None:
+        self._refresh_preview()
+
+    def _refresh_preview(self) -> None:
+        path = self._selected_path()
+        if path is None:
+            self.preview.clear("Select a PDF to preview it.")
+            self._set_doc_title("")
+            return
+        self._set_doc_title(path.name)
+        self._preview_token += 1
+        token = self._preview_token
+        self.preview.clear("Analysing…")
+        worker = PreviewWorker(token, path, self._options(), self)
+        worker.ready.connect(self._preview_ready)
+        worker.finished.connect(worker.deleteLater)
+        self._preview_worker = worker
+        worker.start()
+
+    def _preview_ready(self, token: int, error: str, analysis, before: list, after: list) -> None:
+        if token != self._preview_token:
+            return
+        if error or analysis is None:
+            self.preview.clear(f"Preview failed: {error}")
+            return
+        self._analyses[analysis.path] = analysis
+        row = next((i for i, p in enumerate(self._paths) if p == Path(analysis.path)), None)
+        if row is not None:
+            self.file_list.set_details(
+                row,
+                name=analysis.path.name,
+                pages=str(analysis.pages or "-"),
+                size=human_size(analysis.size_bytes),
+                watermarks=analysis.summary(),
+            )
+        before_pix = self._pixmaps(before)
+        after_pix = self._pixmaps(after)
+        self.preview.set_images(before_pix or None, after_pix or None)
+
+    @staticmethod
+    def _pixmaps(images: list | None) -> list:
+        result = []
+        for data in images or []:
+            pix = QPixmap()
+            if data and pix.loadFromData(data, "PNG"):
+                result.append(pix)
+        return result
+
+    # --------------------------------------------------------------- batch
+    def _clean_clicked(self) -> None:
+        if self._download_mode:
+            self._open_output_folder()
+        else:
+            self._start_batch()
+
+    def _reset_clean_button(self) -> None:
+        self._download_mode = False
+        self.clean_btn.setText("Clean PDFs")
+        self.clean_btn.set_variant("red")
+
+    def _start_batch(self) -> None:
+        if self._batch_worker is not None:
+            return
+        if not self._paths:
+            self._show_warning("Add at least one PDF first.")
+            return
+        if not self._output_dir:
+            self._show_warning("Choose an output folder first.")
+            return
+        self._jobs = [Job(src=path) for path in self._paths]
+        self._reset_clean_button()
+        self.file_list.set_all(status="Queued", message="")
+        self.progress.setValue(0)
+        self.progress.setVisible(True)
+        self._set_running(True)
+
+        worker = BatchWorker(self._jobs, self._output_dir, self._options(),
+                             self.ocr_action.isChecked(), self)
+        worker.jobChanged.connect(self._job_changed)
+        worker.progress.connect(self._job_progress)
+        worker.finishedReport.connect(self._batch_finished)
+        worker.finished.connect(worker.deleteLater)
+        self._batch_worker = worker
+        worker.start()
+
+    def _set_running(self, running: bool) -> None:
+        for widget in (self.clean_btn, self.file_list, self.add_btn):
+            widget.setEnabled(not running)
+        self.ocr_action.setEnabled(not running and ocr_available())
+        self.remove_selected_action.setEnabled(not running)
+
+    def _job_changed(self, row: int, status: str, message: str) -> None:
+        if row >= self.file_list.count():
+            return
+        job = self._jobs[row] if row < len(self._jobs) else None
+        fields: dict = {"status": status, "message": message}
+        if job and job.analysis and job.analysis.ok:
+            fields["pages"] = str(job.analysis.pages)
+            fields["watermarks"] = job.analysis.summary()
+        self.file_list.set_details(row, **fields)
+
+    def _job_progress(self, row: int, page: int, total: int) -> None:
+        done = row + (page / total if total else 0)
+        self.progress.setValue(int(100 * done / max(len(self._jobs), 1)))
+
+    def _batch_finished(self, report: BatchReport) -> None:
+        self._batch_worker = None
+        self._set_running(False)
+        self.progress.setVisible(False)
+        try:
+            report.write()
+        except Exception:
+            pass
+        self._update_output_actions()
+        for job in report.jobs:
+            if job.status == "Done" and job.analysis:
+                self._analyses[job.src] = job.analysis
+        done_rows = [i for i, job in enumerate(report.jobs) if job.status == "Done"]
+        if done_rows:
+            self._download_mode = True
+            self.clean_btn.setText("Download PDFs")
+            self.clean_btn.set_variant("green")
+            self.file_list.select_many(done_rows)
+
+    # ------------------------------------------------------ frameless chrome
+    def _toggle_maximized(self) -> None:
+        if self._maxed:
+            if self._restore_geo is not None:
+                self.setGeometry(self._restore_geo)
+            self._maxed = False
+        else:
+            self._restore_geo = self.geometry()
+            screen = self.screen() or QApplication.primaryScreen()
+            self.setGeometry(screen.availableGeometry())
+            self._maxed = True
+        self._max_btn.set_icon_name(
+            "maximize.svg" if not self._maxed else "restore.svg")
+
+    def nativeEvent(self, eventType, message):  # noqa: N802 - Qt naming
+        """Windows hit-testing so the frameless window still resizes natively."""
+        if sys.platform == "win32" and eventType == b"windows_generic_MSG":
+            from ctypes import wintypes
+
+            try:
+                msg = wintypes.MSG.from_address(int(message))
+            except Exception:
+                msg = None
+            if msg is not None and msg.message == 0x0084:  # WM_NCHITTEST
+                pos = self.mapFromGlobal(QCursor.pos())
+                x, y = pos.x(), pos.y()
+                w, h = self.width(), self.height()
+                b = self.EDGE
+                left, right = x < b, x >= w - b
+                top, bottom = y < b, y >= h - b
+                hit = None
+                if top and left:
+                    hit = 13  # HTTOPLEFT
+                elif top and right:
+                    hit = 14  # HTTOPRIGHT
+                elif bottom and left:
+                    hit = 16  # HTBOTTOMLEFT
+                elif bottom and right:
+                    hit = 17  # HTBOTTOMRIGHT
+                elif left:
+                    hit = 10  # HTLEFT
+                elif right:
+                    hit = 11  # HTRIGHT
+                elif top:
+                    hit = 12  # HTTOP
+                elif bottom:
+                    hit = 15  # HTBOTTOM
+                if hit is not None:
+                    return True, hit
+                return True, 1  # HTCLIENT
+        return super().nativeEvent(eventType, message)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt naming
+        if obj is self._splitter and event.type() == QEvent.Type.Resize:
+            self._position_divider_button()
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        self._update_doc_label()
+        self._position_divider_button()
+
+    # ------------------------------------------------------ drag and drop
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        self.add_paths(paths)
+        event.acceptProposedAction()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        for worker in (self._preview_worker, self._batch_worker):
+            if worker is not None and worker.isRunning():
+                worker.wait(2000)
+        super().closeEvent(event)
