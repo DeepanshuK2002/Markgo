@@ -224,6 +224,9 @@ def stylesheet(dark: bool = False) -> str:
     QMainWindow, QDialog, #pageRoot {{
         background: {p['page']};
     }}
+    QWidget#pageRoot {{
+        border: 1px solid {p['border']};
+    }}
     QScrollArea, QScrollArea > QWidget > QWidget {{
         background: transparent;
         border: none;
