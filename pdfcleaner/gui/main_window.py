@@ -544,7 +544,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Markgo")
-        for _name in ("favicon.ico", "app.png", "app.ico"):
+        for _name in ("app.ico", "app.png"):
             _logo = theme.asset_path("assets", "icons", _name)
             if _logo.exists():
                 self.setWindowIcon(QIcon(str(_logo)))
