@@ -1005,9 +1005,6 @@ class MainWindow(QMainWindow):
                 else "ratio")
 
     def _page_numbers_changed(self) -> None:
-        enabled = self.page_number_action.isChecked()
-        self.preview.compare.set_page_number_format(
-            self._page_format() if enabled else "none")
         self._options_changed()
 
     def _set_page_number_position(self, position: str) -> None:
