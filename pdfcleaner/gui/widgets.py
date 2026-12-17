@@ -1053,10 +1053,7 @@ class CompareSlider(QWidget):
         height = metrics.height() + 8
         x = viewport.x() + 12 if left else viewport.right() - width - 12
         rect = QRect(x, viewport.y() + 12, width, height)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_color("rgba(17,17,17,0.90)"))
-        painter.drawRoundedRect(rect, 4, 4)
-        painter.setPen(_color("#FAFAFA"))
+        painter.setPen(QColor(theme.current_palette()["secondary"]))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
     def _draw_divider(self, painter: QPainter, viewport: QRect, split: int) -> None:
