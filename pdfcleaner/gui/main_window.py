@@ -261,81 +261,74 @@ class _MenuTickRow(QWidget):
         painter.end()
 
 
-class _OutputPathRow(QWidget):
-    """Menu row that shows the full output path, wrapped across lines."""
+class _MarqueeText(QWidget):
+    """Single-line menu text that scrolls when it does not fit."""
 
-    PAD_X = 10
-    LINE_H = 14
-    FONT_PX = 10
-    MAX_LINES = 4
+    HEIGHT = 24
+    GAP = 36
+    SPEED = 1.5
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._text = ""
-        self._lines: list[str] = []
+        self._offset = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(20)
+        self._timer.timeout.connect(self._advance)
+        self.setFixedHeight(self.HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setFixedHeight(self.LINE_H + 8)
 
     def set_text(self, text: str) -> None:
         self._text = text or ""
-        self._reflow()
+        self._offset = 0.0
+        if self._text_width() > self._available():
+            self._timer.start()
+        else:
+            self._timer.stop()
         self.update()
 
     def _font(self):
-        return theme.mono_font(self.FONT_PX)
+        return theme.mono_font(10)
 
-    def _reflow(self) -> None:
-        # the row is laid out to the menu's content width (~192 px)
-        width = 192 - 2 * self.PAD_X
-        metrics = QFontMetrics(self._font())
-        # allow wrapping after path separators and spaces
-        chunks, token = [], ""
-        for char in self._text:
-            token += char
-            if char in "\\/ ":
-                chunks.append(token)
-                token = ""
-        if token:
-            chunks.append(token)
-        lines, line = [], ""
-        for chunk in chunks:
-            candidate = line + chunk
-            if line and metrics.horizontalAdvance(candidate) > width:
-                lines.append(line)
-                line = chunk
-            else:
-                line = candidate
-        if line:
-            lines.append(line)
-        final: list[str] = []
-        for line in lines:
-            while metrics.horizontalAdvance(line) > width and len(line) > 1:
-                cut = len(line)
-                while cut > 1 and metrics.horizontalAdvance(line[:cut]) > width:
-                    cut -= 1
-                final.append(line[:cut])
-                line = line[cut:]
-            final.append(line)
-        if len(final) > self.MAX_LINES:
-            final = final[:self.MAX_LINES]
-            final[-1] = final[-1][:-1] + "…"
-        self._lines = final or [self._text]
-        self.setFixedHeight(len(self._lines) * self.LINE_H + 8)
+    def _text_width(self) -> int:
+        return QFontMetrics(self._font()).horizontalAdvance(self._text)
+
+    def _available(self) -> int:
+        return 192 - 20
+
+    def _advance(self) -> None:
+        self._offset += self.SPEED
+        span = self._text_width() + self.GAP
+        if span > 0 and self._offset >= span:
+            self._offset -= span  # seamless wrap: the second copy takes over
+        self.update()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
-        return QSize(170, self.height())
+        return QSize(170, self.HEIGHT)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = theme.current_palette()
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         painter.setFont(self._font())
         painter.setPen(QColor(p["secondary"]))
-        y = 4
-        for line in self._lines:
+        rect = self.rect().adjusted(10, 0, -10, 0)
+        painter.setClipRect(rect)
+        flags = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        if self._timer.isActive():
+            # two copies spaced by GAP make the scroll loop seamlessly
+            width = self._text_width()
+            painter.drawText(rect.translated(-int(self._offset), 0), flags,
+                             self._text)
             painter.drawText(
-                QRect(self.PAD_X, y, self.width() - 2 * self.PAD_X, self.LINE_H),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, line)
-            y += self.LINE_H
+                rect.translated(int(width + self.GAP - self._offset), 0),
+                flags, self._text)
+        else:
+            painter.drawText(rect, flags, self._text)
         painter.end()
 
 
@@ -422,6 +415,7 @@ class _Splitter(QSplitter):
 def _tinted(pix: QPixmap, color: str) -> QPixmap:
     """Recolour a monochrome pixmap by replacing its opaque pixels."""
     out = QPixmap(pix.size())
+    out.setDevicePixelRatio(pix.devicePixelRatio())
     out.fill(Qt.GlobalColor.transparent)
     painter = QPainter(out)
     painter.drawPixmap(0, 0, pix)
@@ -472,10 +466,13 @@ class _ChromeButton(QToolButton):
         color = self._hover_icon_color
         if color == "text":
             color = theme.current_palette()["primary"]
+        dpr = self.devicePixelRatioF()
+        size = int(round(self.ICON * dpr))
         source = QIcon(str(theme.asset_path("assets", "icons", self._icon_name)))
+        pix = source.pixmap(size, size)
+        pix.setDevicePixelRatio(dpr)
         icon = QIcon()
-        for px in (16, 20, 24, 32, 48):
-            icon.addPixmap(_tinted(source.pixmap(px), color))
+        icon.addPixmap(_tinted(pix, color))
         return icon
 
     def _set_glow(self, value) -> None:
@@ -820,7 +817,7 @@ class MainWindow(QMainWindow):
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint)
 
-        self.output_row = _OutputPathRow()
+        self.output_row = _MarqueeText()
         output_row_action = QWidgetAction(self.settings_menu)
         output_row_action.setDefaultWidget(self.output_row)
         self.settings_menu.addAction(output_row_action)
