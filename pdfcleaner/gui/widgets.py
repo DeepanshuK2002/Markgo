@@ -638,7 +638,7 @@ class FileList(QWidget):
                   ).pixmap(14, 14), color)
         hit = self._header_delete_rect()
         painter.drawPixmap(hit.center().x() - pix.width() // 2,
-                           hit.center().y() - pix.height() // 2 + 1, pix)
+                           hit.center().y() - pix.height() // 2 + 3, pix)
 
     def _paint_row_actions(self, painter: QPainter, index: int, top: int) -> None:
         p = theme.current_palette()
