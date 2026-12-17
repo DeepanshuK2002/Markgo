@@ -823,6 +823,22 @@ class MainWindow(QMainWindow):
                 "OCRmyPDF is not installed - OCR is optional and stays off")
         self.settings_menu.addSeparator()
 
+        page_menu = self.settings_menu.addMenu("Page numbers")
+        page_group = QActionGroup(self)
+        page_group.setExclusive(True)
+        self.page_number_actions: dict[str, QAction] = {}
+        for key, label in (("none", "Off"), ("simple", "Simple (5)"),
+                           ("ratio", "Page of total (5/22)")):
+            action = page_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key == "ratio")
+            action.triggered.connect(
+                lambda _checked=False, k=key:
+                self.preview.compare.set_page_number_format(k))
+            page_group.addAction(action)
+            self.page_number_actions[key] = action
+        self.settings_menu.addSeparator()
+
         self.mode_actions: dict[str, QAction] = {}
         mode_menu = self.settings_menu.addMenu("Preview mode")
         mode_group = QActionGroup(self)

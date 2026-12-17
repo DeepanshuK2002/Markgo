@@ -31,8 +31,8 @@ dependency are bundled, so there is nothing to install.
   enables the header **select-all checkbox** and **delete-all** control
 - Collapsible sidebar via the divider toggle; the toggle keeps a hover glow
 - Before/after comparison slider with a draggable divider, "Before"/"After"
-  chips, continuous scrolling, wheel/pinch zoom (starts at 50 %) and a
-  "Page n of m" caption under every page
+  chips, continuous scrolling, wheel/pinch zoom (starts at 50 %) and a page
+  caption under every page (simple number or n/total, switchable in Settings)
 - Settings menu with everything secondary: output folder, removal categories
   (headers and footers are separate), optional OCR text layer, preview mode
   and zoom

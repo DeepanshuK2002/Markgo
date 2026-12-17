@@ -847,6 +847,7 @@ class CompareSlider(QWidget):
         self._bar_grab = 0
         self._placeholder = "No preview"
         self._mode = "compare"
+        self._page_number_format = "ratio"
         self._zoom = 0.5
         self._scroll = 0.0
         self._pad = 16
@@ -882,6 +883,12 @@ class CompareSlider(QWidget):
     def set_mode(self, mode: str) -> None:
         if mode in ("compare", "before", "after"):
             self._mode = mode
+            self.update()
+
+    def set_page_number_format(self, fmt: str) -> None:
+        """Caption under each page: ``none``, ``simple`` (5) or ``ratio`` (5/22)."""
+        if fmt in ("none", "simple", "ratio"):
+            self._page_number_format = fmt
             self.update()
 
     def mode(self) -> str:
@@ -1005,18 +1012,20 @@ class CompareSlider(QWidget):
             painter.restore()
 
         # page captions live below each page, never on the document itself
-        painter.setFont(_font(11, 500))
-        painter.setPen(QColor(theme.current_palette()["tertiary"]))
-        total = len(self._before)
-        for rect, index in rects:
-            if rect.y() + rect.height() + self._gap < top or rect.y() > bottom:
-                continue
-            caption = QRect(rect.x(), rect.y() + rect.height() + 2,
-                            rect.width(), self._gap - 6)
-            painter.drawText(
-                caption,
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                f"Page {index + 1} of {total}")
+        if self._page_number_format != "none":
+            painter.setFont(_font(11, 500))
+            painter.setPen(QColor(theme.current_palette()["tertiary"]))
+            total = len(self._before)
+            for rect, index in rects:
+                if rect.y() + rect.height() + self._gap < top or rect.y() > bottom:
+                    continue
+                caption = QRect(rect.x(), rect.y() + rect.height() + 2,
+                                rect.width(), self._gap - 6)
+                text = (str(index + 1) if self._page_number_format == "simple"
+                        else f"{index + 1}/{total}")
+                painter.drawText(
+                    caption,
+                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, text)
         painter.restore()
 
         if show_before and show_after:
