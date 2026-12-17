@@ -276,16 +276,23 @@ class _MarqueeText(QWidget):
         self._timer.setInterval(20)
         self._timer.timeout.connect(self._advance)
         self.setFixedHeight(self.HEIGHT)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     def set_text(self, text: str) -> None:
         self._text = text or ""
         self._offset = 0.0
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
         if self._text_width() > self._available():
             self._timer.start()
-        else:
-            self._timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        self._offset = 0.0
         self.update()
+        super().leaveEvent(event)
 
     def _font(self):
         return theme.mono_font(10)
@@ -328,7 +335,9 @@ class _MarqueeText(QWidget):
                 rect.translated(int(width + self.GAP - self._offset), 0),
                 flags, self._text)
         else:
-            painter.drawText(rect, flags, self._text)
+            elided = QFontMetrics(self._font()).elidedText(
+                self._text, Qt.TextElideMode.ElideRight, rect.width())
+            painter.drawText(rect, flags, elided)
         painter.end()
 
 
