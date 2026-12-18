@@ -161,18 +161,17 @@
     .busy-text { font: 500 13px/16px var(--font-family); color: var(--systemSecondary); text-align: center; }
     .busy-text strong { color: var(--systemPrimary); font-weight: 600; }
 
-    .tabs { display: flex; gap: 2px; background: var(--systemQuinary); border-radius: 8px; padding: 2px; align-self: flex-start; }
-    .tabs button { font: 500 12px/15px var(--font-family); color: var(--systemSecondary); border-radius: 6px; padding: 5px 12px; }
-    .tabs button.active { background: var(--pageBG); color: var(--systemPrimary); box-shadow: 0 1px 3px #00000026; }
-    .stats { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); }
+    .done-head { display: flex; flex-direction: column; gap: 4px; padding: 0 2px; }
+    .done-title { font: 700 20px/25px var(--font-family); letter-spacing: -.02em; }
+    .done-sub { font: 400 12px/16px var(--font-family); color: var(--systemSecondary); }
     .pages {
       width: 100%; flex: 1; min-height: 0; max-height: 54vh;
       overflow-y: auto; display: flex; flex-direction: column;
       align-items: center; gap: 22px; padding: 24px 16px;
     }
     .pages > img {
-      display: block; width: auto; height: auto;
-      max-width: min(800px, 100%);
+      display: block; width: 80%; height: auto;
+      max-width: 850px;
       border-radius: 4px; background: #fff;
       box-shadow: 0 8px 30px #00000073, 0 0 0 1px #ffffff1a;
     }
@@ -193,7 +192,9 @@
     /* before/after comparison slider */
     .cmp {
       position: relative;
-      width: 100%;
+      width: 80%;
+      max-width: 850px;
+      margin: 0 auto;
       user-select: none;
       border-radius: 4px;
       overflow: hidden;
@@ -201,6 +202,21 @@
     }
     .cmp .before-img { display: block; width: 100%; height: auto; background: #fff; }
     .cmp .after-img { position: absolute; inset: 0; width: 100%; height: 100%; background: #fff; }
+    .cmp .page-tag {
+      position: absolute;
+      top: 10px;
+      z-index: 3;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .82);
+      color: #1d1d1f;
+      font: 600 10px/13px var(--font-family);
+      letter-spacing: .02em;
+      box-shadow: 0 1px 3px #0000001f, inset 0 0 0 .5px #00000014;
+      pointer-events: none;
+    }
+    .cmp .page-tag.before { left: 10px; }
+    .cmp .page-tag.after { right: 10px; }
     .cmp .divider {
       position: absolute; top: 0; bottom: 0; left: 50%;
       width: 28px; margin-left: -14px;
@@ -277,14 +293,15 @@
       border-radius: 4px;
     }
     body.previewing .done-main::-webkit-scrollbar-thumb:hover { background: #ffffff40; }
-    body.previewing .done-main > .tabs {
-      margin: 16px 18px 0;
-      position: sticky;
-      top: 10px;
-      z-index: 2;
-      align-self: flex-start;
-    }
     body.previewing .done-main > .breadcrumb { margin: 14px 18px 0; }
+    body.previewing .done-head {
+      margin: 12px 18px 0;
+      padding: 10px 2px;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #1f1f1f;
+    }
     body.previewing .done-main > .stats { margin: 0 18px; }
     body.previewing .pages {
       flex: none;
@@ -311,7 +328,23 @@
     }
     body.previewing .done-side .button { width: 100%; }
     .filters { display: flex; flex-direction: column; gap: 0; }
-    .filters-title { font: 700 20px/24px var(--font-family); letter-spacing: -.02em; margin-bottom: 8px; }
+    .filters-head {
+      display: flex; align-items: center; gap: 8px;
+      width: 100%;
+      font: 700 20px/24px var(--font-family);
+      letter-spacing: -.02em;
+      color: var(--systemPrimary);
+      padding: 2px 2px 8px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .filters-head .chev {
+      margin-left: auto;
+      color: var(--systemTertiary);
+      transition: transform .18s ease;
+    }
+    .filters.collapsed .chev { transform: rotate(-90deg); }
+    .filters.collapsed .filters-body { display: none; }
     .filter {
       display: flex; align-items: center; gap: 9px;
       padding: 5px 2px;
@@ -404,27 +437,30 @@
             <span class="sep">/</span>
             <span class="current">Preview</span>
           </nav>
-          <div class="tabs">
-            <button type="button" data-tab="compare" class="active">Compare</button>
-            <button type="button" data-tab="before">Before</button>
-            <button type="button" data-tab="after">After</button>
+          <div class="done-head" id="done-head">
+            <h1 class="done-title" id="done-title">Done! Here's a preview of the first 3 pages</h1>
+            <p class="done-sub" id="done-sub">All pages have been processed.</p>
           </div>
-          <p class="stats" id="stats"></p>
           <div class="pages" id="pages"></div>
         </div>
         <aside class="done-side">
-          <div class="filters">
-            <div class="filters-title">Removal filters</div>
-            <label class="filter"><input type="checkbox" data-key="header" checked>Page headers</label>
-            <label class="filter"><input type="checkbox" data-key="footer" checked>Page footers</label>
-            <label class="filter"><input type="checkbox" data-key="text" checked>Repeated text</label>
-            <label class="filter"><input type="checkbox" data-key="artifact" checked>Watermark layers</label>
-            <label class="filter"><input type="checkbox" data-key="overlay_image" checked>Banner images</label>
-            <label class="filter"><input type="checkbox" data-key="annotation" checked>Watermark annotations</label>
-            <label class="filter"><input type="checkbox" data-key="stamp" checked>Full-page stamps</label>
-            <label class="filter"><input type="checkbox" data-key="ocg" checked>Optional-content layers</label>
-            <label class="filter"><input type="checkbox" data-key="hyperlink">Hyperlinks</label>
-            <label class="filter"><input type="checkbox" data-key="link_text">Connected link text</label>
+          <div class="filters" id="filters">
+            <button class="filters-head" id="filters-toggle" type="button" aria-expanded="true">
+              Removal filters
+              <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></svg>
+            </button>
+            <div class="filters-body">
+              <label class="filter"><input type="checkbox" data-key="header">Page headers</label>
+              <label class="filter"><input type="checkbox" data-key="footer" checked>Page footers</label>
+              <label class="filter"><input type="checkbox" data-key="text" checked>Repeated text</label>
+              <label class="filter"><input type="checkbox" data-key="artifact" checked>Watermark layers</label>
+              <label class="filter"><input type="checkbox" data-key="overlay_image" checked>Banner images</label>
+              <label class="filter"><input type="checkbox" data-key="annotation" checked>Watermark annotations</label>
+              <label class="filter"><input type="checkbox" data-key="stamp" checked>Full-page stamps</label>
+              <label class="filter"><input type="checkbox" data-key="ocg" checked>Optional-content layers</label>
+              <label class="filter"><input type="checkbox" data-key="hyperlink">Hyperlinks</label>
+              <label class="filter"><input type="checkbox" data-key="link_text">Connected link text</label>
+            </div>
           </div>
           <div class="side-fill"></div>
           <button class="button" id="convert" type="button">Apply filters</button>
@@ -544,8 +580,13 @@
           state.after = data.after || [];
           state.pdfB64 = data.pdf || '';
           state.filename = data.filename || 'cleaned.pdf';
-          $('stats').textContent = data.pages + ' pages · ' +
-            (data.removed || 'nothing removed');
+          var shown = state.before.length;
+          var total = data.pages || shown;
+          $('done-title').textContent = shown >= total
+            ? "Done! Here's your cleaned document"
+            : "Done! Here's a preview of the first " + shown + " pages";
+          $('done-sub').textContent = 'All ' + total + ' pages have been processed.' +
+            (data.removed ? ' Removed: ' + data.removed + '.' : '');
           var url = makeDownload();
           $('download').setAttribute('href', url);
           $('download').setAttribute('download', state.filename);
@@ -620,8 +661,16 @@
       ['pointerup', 'pointercancel'].forEach(function (type) {
         divider.addEventListener(type, function () { dragging = null; });
       });
+      var beforeTag = document.createElement('span');
+      beforeTag.className = 'page-tag before';
+      beforeTag.textContent = 'Before';
+      var afterTag = document.createElement('span');
+      afterTag.className = 'page-tag after';
+      afterTag.textContent = 'After';
       box.appendChild(before);
       box.appendChild(after);
+      box.appendChild(beforeTag);
+      box.appendChild(afterTag);
       box.appendChild(divider);
       return box;
     }
@@ -629,35 +678,18 @@
     function renderPages() {
       var container = $('pages');
       container.innerHTML = '';
-      if (state.tab === 'compare') {
-        var total = Math.min(state.before.length, state.after.length);
-        for (var i = 0; i < total; i++) {
-          container.appendChild(buildCompare(state.before[i], state.after[i]));
-        }
-        setSplit(split);
-      } else {
-        var pages = state.tab === 'before' ? state.before : state.after;
-        pages.forEach(function (b64) {
-          var img = document.createElement('img');
-          img.src = 'data:image/png;base64,' + b64;
-          img.alt = 'Page preview';
-          container.appendChild(img);
-        });
+      var total = Math.min(state.before.length, state.after.length);
+      for (var i = 0; i < total; i++) {
+        container.appendChild(buildCompare(state.before[i], state.after[i]));
       }
+      setSplit(split);
       container.scrollTop = 0;
     }
 
-    Array.prototype.forEach.call(
-      document.querySelectorAll('.tabs button'), function (button) {
-        button.addEventListener('click', function () {
-          state.tab = button.dataset.tab;
-          Array.prototype.forEach.call(
-            document.querySelectorAll('.tabs button'), function (other) {
-              other.classList.toggle('active', other === button);
-            });
-          renderPages();
-        });
-      });
+    $('filters-toggle').addEventListener('click', function () {
+      var collapsed = $('filters').classList.toggle('collapsed');
+      this.setAttribute('aria-expanded', String(!collapsed));
+    });
 
     // appearance toggle (same storage key as the main site)
     (function () {
