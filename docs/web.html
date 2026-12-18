@@ -190,11 +190,23 @@
     .breadcrumb .current { color: var(--systemPrimary); }
 
     /* before/after comparison slider */
-    .cmp {
-      position: relative;
+    .page {
       width: 80%;
       max-width: 850px;
       margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .page-number {
+      font: 400 11px/14px var(--font-family);
+      color: var(--systemTertiary);
+      text-align: center;
+    }
+    .cmp {
+      position: relative;
+      width: 100%;
       user-select: none;
       border-radius: 4px;
       overflow: hidden;
@@ -680,7 +692,14 @@
       container.innerHTML = '';
       var total = Math.min(state.before.length, state.after.length);
       for (var i = 0; i < total; i++) {
-        container.appendChild(buildCompare(state.before[i], state.after[i]));
+        var page = document.createElement('figure');
+        page.className = 'page';
+        page.appendChild(buildCompare(state.before[i], state.after[i]));
+        var caption = document.createElement('figcaption');
+        caption.className = 'page-number';
+        caption.textContent = 'Page ' + (i + 1) + ' of ' + total;
+        page.appendChild(caption);
+        container.appendChild(page);
       }
       setSplit(split);
       container.scrollTop = 0;
