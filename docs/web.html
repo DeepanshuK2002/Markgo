@@ -30,6 +30,9 @@
       --systemQuinary: #0000000d;
       --keyColor: #f73e40;
       --keyColor-rollover: #e32e31;
+      --keyColor-pressed: #c92528;
+      --systemGreen: #28cd41;
+      --systemGreen-rollover: #1fb336;
       --labelDivider: #00000026;
       --tracklistHoverColor: #0000000f;
       --shelfBG: #0000000d;
@@ -46,6 +49,8 @@
       --systemTertiary: #fff6;
       --systemQuaternary: #ffffff1a;
       --systemQuinary: #ffffff0d;
+      --systemGreen: #32d74b;
+      --systemGreen-rollover: #28b93d;
       --labelDivider: #ffffff1a;
       --tracklistHoverColor: #ffffff0f;
       --shelfBG: #ffffff0d;
@@ -80,42 +85,50 @@
     a.nav-link { font: 600 13px/16px var(--font-family); color: var(--systemSecondary); padding: 6px 12px; border-radius: 8px; }
     a.nav-link:hover { background: var(--tracklistHoverColor); color: var(--systemPrimary); }
 
-    .tool { max-width: 720px; margin: 0 auto; padding: 32px 25px 64px; }
-    .hero { text-align: center; padding: 18px 0 30px; }
-    .hero-title { font: 700 clamp(28px, 4.4vw, 40px)/1.1 var(--font-family); letter-spacing: -.025em; }
-    .hero-sub { font: 400 17px/22px var(--font-family); color: var(--systemSecondary); margin-top: 12px; }
+    .tool { max-width: 1180px; margin: 0 auto; padding: 22px 25px 44px; }
+    .hero { text-align: center; padding: 8px 0 24px; }
+    .hero-title { font: 700 clamp(26px, 3.8vw, 38px)/1.1 var(--font-family); letter-spacing: -.025em; }
+    .hero-sub { font: 400 16px/21px var(--font-family); color: var(--systemSecondary); margin-top: 10px; }
 
-    .panel {
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: stretch; }
+    @media (max-width: 860px) { .workspace { grid-template-columns: 1fr; } }
+
+    .stage {
       background: var(--shelfBG);
       box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--containerInnerStroke) calc(var(--containerInnerStrokeAlpha) * 50%), transparent);
       border-radius: 18px;
-      padding: 22px;
-      min-height: 300px;
+      min-height: 540px;
       display: flex;
       flex-direction: column;
-      justify-content: center;
+      overflow: hidden;
     }
-    .step { width: 100%; flex-direction: column; align-items: center; gap: 14px; display: flex; }
-    .hidden { display: none !important; }
+    .stage-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px; gap: 12px; }
+    .stage-head { display: flex; align-items: center; gap: 10px; padding: 0 2px; }
+    .stage-title { font: 600 13px/16px var(--font-family); }
+    .stage-meta { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); }
+    .stage-empty {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; text-align: center; color: var(--systemSecondary); padding: 30px;
+    }
+    .stage-empty strong { color: var(--systemPrimary); font: 600 16px/21px var(--font-family); }
+    .stage-empty svg { color: var(--systemTertiary); }
 
-    .dropzone {
-      width: 100%;
-      min-height: 240px;
-      border-radius: 14px;
-      border: 1.5px dashed color-mix(in srgb, var(--containerInnerStroke) 30%, transparent);
-      background: transparent;
-      color: var(--systemSecondary);
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      gap: 10px;
+    .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .drop-card {
+      background: var(--shelfBG);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--containerInnerStroke) calc(var(--containerInnerStrokeAlpha) * 50%), transparent);
+      border-radius: 16px;
+      padding: 16px;
       display: flex;
-      transition: border-color .15s, background-color .15s, color .15s;
-      padding: 24px;
+      align-items: center;
+      gap: 12px;
+      transition: box-shadow .15s, background-color .15s;
     }
-    .dropzone:hover, .dropzone.over { border-color: var(--keyColor); background: var(--tracklistHoverColor); color: var(--systemPrimary); }
-    .drop-title { font: 600 17px/22px var(--font-family); color: var(--systemPrimary); }
-    .drop-note { font: 400 12px/15px var(--font-family); color: var(--systemTertiary); }
+    .drop-card.over { box-shadow: inset 0 0 0 1.5px var(--keyColor); background: var(--tracklistHoverColor); }
+    .drop-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .drop-title { font: 600 15px/20px var(--font-family); }
+    .drop-sub { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); }
+    .side-spacer { flex: 1; }
 
     .button {
       border-radius: var(--radius-pill);
@@ -125,54 +138,50 @@
       justify-content: center;
       align-items: center;
       gap: 7px;
-      padding: 10px 18px;
+      padding: 9px 16px;
       display: inline-flex;
       transition: background-color .1s, transform .15s var(--spring-soft);
+      white-space: nowrap;
     }
     .button:hover { background: var(--systemQuaternary); }
     .button:active { transform: scale(.97); }
+    .button:disabled { opacity: .4; cursor: default; transform: none; }
     .button.primary { background: var(--keyColor); color: #fff; }
     .button.primary:hover { background: var(--keyColor-rollover); }
-    .button:disabled { opacity: .45; cursor: default; }
+    .button.success { background: var(--systemGreen); color: #08210d; }
+    .button.success:hover { background: var(--systemGreen-rollover); }
+    .side-action { width: 100%; min-height: 52px; font-size: 14px; border-radius: 14px; }
 
-    .filechip {
-      width: 100%;
-      background: var(--systemQuinary);
-      border-radius: 12px;
-      padding: 14px 16px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .filechip svg { flex: none; color: var(--keyColor); }
-    .filechip-name { font: 600 13px/16px var(--font-family); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .filechip-size { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); margin-left: auto; flex: none; }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .tabs { display: flex; gap: 2px; background: var(--systemQuinary); border-radius: 8px; padding: 2px; }
+    .tabs button { font: 500 12px/15px var(--font-family); color: var(--systemSecondary); border-radius: 6px; padding: 5px 12px; }
+    .tabs button.active { background: var(--pageBG); color: var(--systemPrimary); box-shadow: 0 1px 3px #00000026; }
+    .pages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
+    .pages img { width: 100%; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px #00000033; }
 
-    .ring { width: 116px; height: 116px; position: relative; display: grid; place-items: center; }
+    .ring { width: 116px; height: 116px; position: relative; display: grid; place-items: center; margin: 14px auto; }
     .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
     .ring circle { fill: none; stroke-width: 5; }
     .ring .bg { stroke: var(--systemQuaternary); }
-    .ring .fg { stroke: var(--keyColor); stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
-    .ring span { font: 700 20px/24px var(--font-family); letter-spacing: -.02em; }
+    .ring .fg { stroke: var(--keyColor); stroke-linecap: round; }
     .ring.indeterminate svg { animation: ring-spin 1.1s linear infinite; }
     .ring.indeterminate .fg { stroke-dasharray: 90 236.7; }
     @keyframes ring-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
     .busy-text { font: 500 13px/16px var(--font-family); color: var(--systemSecondary); text-align: center; }
     .busy-text strong { color: var(--systemPrimary); font-weight: 600; }
 
-    .tabs { display: flex; gap: 2px; background: var(--systemQuinary); border-radius: 8px; padding: 2px; }
-    .tabs button { font: 500 12px/15px var(--font-family); color: var(--systemSecondary); border-radius: 6px; padding: 5px 12px; }
-    .tabs button.active { background: var(--pageBG); color: var(--systemPrimary); box-shadow: 0 1px 3px #00000026; }
-    .stats { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); text-align: center; }
-    .pages { width: 100%; max-height: 46vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
-    .pages img { width: 100%; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px #00000033; }
-
-    .error-text { color: var(--systemSecondary); text-align: center; max-width: 480px; }
+    .error-text { color: var(--systemSecondary); text-align: center; max-width: 480px; margin: 0 auto; }
     .error-text strong { display: block; color: var(--systemPrimary); font: 600 15px/20px var(--font-family); margin-bottom: 4px; }
 
+    .file-line { display: flex; align-items: center; gap: 10px; background: var(--systemQuinary); border-radius: 12px; padding: 12px 14px; }
+    .file-line svg { color: var(--keyColor); flex: none; }
+    .file-name { font: 600 13px/16px var(--font-family); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-size { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); margin-left: auto; flex: none; }
+
+    .hidden { display: none !important; }
+    input[type=file] { display: none; }
+
     @media (min-width: 1000px) { .site-nav, .tool { padding-left: 40px; padding-right: 40px; } }
-    @media (max-width: 520px) { .panel { padding: 14px; } }
+    @media (max-width: 860px) { .stage { min-height: 420px; } }
   </style>
 </head>
 <body>
@@ -192,65 +201,69 @@
   <main class="tool">
     <section class="hero">
       <h1 class="hero-title">Clean a PDF right here.</h1>
-      <p class="hero-sub">Nothing to install - pick a file, let Markgo strip the watermarks, download the result.</p>
+      <p class="hero-sub">Nothing to install - add a file, let Markgo strip the watermarks, download the result.</p>
     </section>
 
-    <section class="panel">
-      <!-- 1. pick -->
-      <div class="step" id="step-pick">
-        <button class="dropzone" id="dropzone" type="button">
-          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          <span class="drop-title">Click to choose a PDF</span>
-          <span class="drop-note">or drop it here - up to 30 MB</span>
-        </button>
-        <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
-      </div>
+    <div class="workspace">
+      <!-- left: preview / working area -->
+      <section class="stage">
+        <div class="stage-body">
+          <div class="stage-head" id="stage-head" style="display:none">
+            <div class="tabs">
+              <button type="button" data-tab="before" class="active">Before</button>
+              <button type="button" data-tab="after">After</button>
+            </div>
+            <span class="stage-meta" id="stage-meta"></span>
+          </div>
 
-      <!-- 2. ready -->
-      <div class="step hidden" id="step-ready">
-        <div class="filechip">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg>
-          <span class="filechip-name" id="file-name">document.pdf</span>
-          <span class="filechip-size" id="file-size"></span>
-        </div>
-        <div class="actions">
-          <button class="button primary" id="continue" type="button">Continue</button>
-          <button class="button" id="change" type="button">Choose another file</button>
-        </div>
-      </div>
+          <div class="stage-empty" id="stage-empty">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg>
+            <strong>No PDF yet</strong>
+            <span>Add a PDF from the panel on the right, then clean it.</span>
+          </div>
 
-      <!-- 3. busy -->
-      <div class="step hidden" id="step-busy">
-        <div class="ring" id="ring-box">
-          <svg width="116" height="116" viewBox="0 0 116 116">
-            <circle class="bg" cx="58" cy="58" r="52"></circle>
-            <circle class="fg" id="ring" cx="58" cy="58" r="52" stroke-dasharray="326.7" stroke-dashoffset="326.7"></circle>
-          </svg>
-          <span id="ring-label">0%</span>
-        </div>
-        <p class="busy-text" id="busy-text"><strong>Analysing</strong> the document…</p>
-      </div>
+          <div class="stage-empty hidden" id="stage-ready">
+            <div class="file-line" style="width:100%; max-width:420px">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg>
+              <span class="file-name" id="file-name">document.pdf</span>
+              <span class="file-size" id="file-size"></span>
+            </div>
+            <strong>Ready to clean</strong>
+            <span>Click "Clean PDF" to remove its watermarks.</span>
+          </div>
 
-      <!-- 4. done -->
-      <div class="step hidden" id="step-done">
-        <div class="tabs">
-          <button type="button" data-tab="before" class="active">Before</button>
-          <button type="button" data-tab="after">After</button>
-        </div>
-        <p class="stats" id="stats"></p>
-        <div class="pages" id="pages"></div>
-        <div class="actions">
-          <a class="button primary" id="download" href="#" download>Download cleaned PDF</a>
-          <button class="button" id="again" type="button">Clean another</button>
-        </div>
-      </div>
+          <div class="stage-empty hidden" id="stage-busy">
+            <div class="ring" id="ring-box">
+              <svg width="116" height="116" viewBox="0 0 116 116">
+                <circle class="bg" cx="58" cy="58" r="52"></circle>
+                <circle class="fg" cx="58" cy="58" r="52"></circle>
+              </svg>
+            </div>
+            <p class="busy-text" id="busy-text"><strong>Working</strong> - removing watermarks…</p>
+          </div>
 
-      <!-- 5. error -->
-      <div class="step hidden" id="step-error">
-        <p class="error-text" id="error-text"><strong>Something went wrong</strong></p>
-        <button class="button" id="retry" type="button">Try again</button>
-      </div>
-    </section>
+          <div class="pages hidden" id="pages"></div>
+
+          <div class="stage-empty hidden" id="stage-error">
+            <p class="error-text" id="error-text"><strong>Something went wrong</strong></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- right: controls -->
+      <aside class="side">
+        <div class="drop-card" id="dropzone">
+          <div class="drop-copy">
+            <span class="drop-title">Drop PDF here</span>
+            <span class="drop-sub">Up to 30 MB &middot; nothing is kept</span>
+          </div>
+          <button class="button" id="add-button" type="button">Add PDF</button>
+        </div>
+        <input type="file" id="file-input" accept="application/pdf,.pdf">
+        <div class="side-spacer"></div>
+        <button class="button primary side-action" id="side-action" type="button" disabled>Clean PDF</button>
+      </aside>
+    </div>
   </main>
 
   <script>
@@ -265,12 +278,41 @@
       ? 'https://markgo-api.onrender.com'
       : 'http://127.0.0.1:8000');
 
-    var state = { file: null, before: [], after: [], tab: 'before', pdfB64: '', filename: 'cleaned.pdf', url: '' };
+    var state = {
+      file: null, before: [], after: [], tab: 'before',
+      pdfB64: '', filename: 'cleaned.pdf', url: '', phase: 'empty'
+    };
     var $ = function (id) { return document.getElementById(id); };
 
-    var steps = ['step-pick', 'step-ready', 'step-busy', 'step-done', 'step-error'];
-    function show(name) {
-      steps.forEach(function (s) { $(s).classList.toggle('hidden', s !== name); });
+    function setPhase(phase) {
+      state.phase = phase;
+      var busy = phase === 'busy';
+      var done = phase === 'done';
+      $('stage-empty').classList.toggle('hidden', phase !== 'empty');
+      $('stage-ready').classList.toggle('hidden', phase !== 'ready');
+      $('stage-busy').classList.toggle('hidden', !busy);
+      $('stage-error').classList.toggle('hidden', phase !== 'error');
+      $('pages').classList.toggle('hidden', !done);
+      $('stage-head').style.display = done ? '' : 'none';
+      $('ring-box').classList.toggle('indeterminate', busy);
+      var action = $('side-action');
+      action.disabled = false;
+      action.className = 'button side-action primary';
+      if (phase === 'empty') {
+        action.textContent = 'Clean PDF';
+        action.disabled = true;
+      } else if (phase === 'ready') {
+        action.textContent = 'Clean PDF';
+      } else if (phase === 'busy') {
+        action.textContent = 'Working…';
+        action.disabled = true;
+      } else if (phase === 'done') {
+        action.textContent = 'Download PDF';
+        action.className = 'button side-action success';
+      } else {
+        action.textContent = 'Try again';
+        action.className = 'button side-action';
+      }
     }
 
     function humanSize(bytes) {
@@ -279,49 +321,60 @@
     }
 
     function pick(file) {
-      if (!file) return;
+      if (!file || state.phase === 'busy') return;
       if (!/\.pdf$/i.test(file.name)) {
         $('error-text').innerHTML = '<strong>Not a PDF</strong>Choose a PDF file to clean.';
-        show('step-error');
+        setPhase('error');
         return;
       }
+      if (state.url) { URL.revokeObjectURL(state.url); state.url = ''; }
       state.file = file;
+      state.pdfB64 = '';
+      state.before = [];
+      state.after = [];
       $('file-name').textContent = file.name;
       $('file-size').textContent = humanSize(file.size);
-      show('step-ready');
+      setPhase('ready');
     }
 
-    $('dropzone').addEventListener('click', function () { $('file-input').click(); });
+    $('add-button').addEventListener('click', function () { $('file-input').click(); });
+    $('dropzone').addEventListener('click', function (event) {
+      if (event.target.id !== 'add-button') $('file-input').click();
+    });
     $('file-input').addEventListener('change', function () { pick(this.files[0]); });
+
     ['dragenter', 'dragover'].forEach(function (type) {
-      $('dropzone').addEventListener(type, function (e) {
-        e.preventDefault(); this.classList.add('over');
+      document.addEventListener(type, function (e) {
+        e.preventDefault();
+        $('dropzone').classList.add('over');
       });
     });
     ['dragleave', 'drop'].forEach(function (type) {
-      $('dropzone').addEventListener(type, function (e) {
-        e.preventDefault(); this.classList.remove('over');
+      document.addEventListener(type, function (e) {
+        e.preventDefault();
+        $('dropzone').classList.remove('over');
       });
     });
-    $('dropzone').addEventListener('drop', function (e) {
+    document.addEventListener('drop', function (e) {
       if (e.dataTransfer.files.length) pick(e.dataTransfer.files[0]);
     });
-    $('change').addEventListener('click', function () { $('file-input').click(); });
-    $('retry').addEventListener('click', function () { show('step-pick'); });
-    $('again').addEventListener('click', function () {
-      if (state.url) URL.revokeObjectURL(state.url);
-      state = { file: null, before: [], after: [], tab: 'before', pdfB64: '', filename: 'cleaned.pdf', url: '' };
-      $('file-input').value = '';
-      show('step-pick');
+
+    $('side-action').addEventListener('click', function () {
+      if (state.phase === 'ready') { clean(); }
+      else if (state.phase === 'done' && state.url) {
+        var link = document.createElement('a');
+        link.href = state.url;
+        link.download = state.filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } else if (state.phase === 'error') { setPhase(state.file ? 'ready' : 'empty'); }
     });
 
-    $('continue').addEventListener('click', function () {
+    function clean() {
       if (!state.file) return;
-      show('step-busy');
-      $('ring-box').classList.add('indeterminate');
-      $('ring-label').textContent = '';
+      setPhase('busy');
       $('busy-text').innerHTML = '<strong>Working</strong> - removing watermarks…';
-
       var body = new FormData();
       body.append('file', state.file, state.file.name);
       fetch(API_BASE + '/api/clean', { method: 'POST', body: body })
@@ -334,26 +387,27 @@
           return response.json();
         })
         .then(function (data) {
-          $('ring-box').classList.remove('indeterminate');
           state.before = data.before || [];
           state.after = data.after || [];
           state.pdfB64 = data.pdf || '';
           state.filename = data.filename || 'cleaned.pdf';
-          $('stats').textContent = data.pages + ' pages · ' +
+          state.tab = 'before';
+          var tabs = document.querySelectorAll('.tabs button');
+          Array.prototype.forEach.call(tabs, function (b) {
+            b.classList.toggle('active', b.dataset.tab === 'before');
+          });
+          $('stage-meta').textContent = data.pages + ' pages · ' +
             (data.removed || 'nothing removed');
-          var url = makeDownload();
-          $('download').setAttribute('href', url);
-          $('download').setAttribute('download', state.filename);
+          makeDownload();
           renderPages();
-          show('step-done');
+          setPhase('done');
         })
         .catch(function (error) {
-          $('ring-box').classList.remove('indeterminate');
           $('error-text').innerHTML = '<strong>Could not clean this PDF</strong>' +
             error.message + '<br>Is the Markgo web API running?';
-          show('step-error');
+          setPhase('error');
         });
-    });
+    }
 
     function makeDownload() {
       var binary = atob(state.pdfB64);
@@ -362,7 +416,6 @@
       var blob = new Blob([bytes], { type: 'application/pdf' });
       if (state.url) URL.revokeObjectURL(state.url);
       state.url = URL.createObjectURL(blob);
-      return state.url;
     }
 
     function renderPages() {
@@ -389,6 +442,8 @@
           renderPages();
         });
       });
+
+    setPhase('empty');
 
     // appearance toggle (same storage key as the main site)
     (function () {
