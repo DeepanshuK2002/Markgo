@@ -256,8 +256,12 @@
   <script>
     // Set this to the URL of the deployed API (web/server.py) once you host it.
     // You can also override it at runtime: web.html?api=https://your-api.example.com
+    // The last used URL is remembered in localStorage.
     var API_PARAM = new URLSearchParams(location.search).get('api');
-    var API_BASE = API_PARAM || (location.hostname.endsWith('github.io')
+    if (API_PARAM) { try { localStorage.setItem('markgo:api', API_PARAM); } catch (e) {} }
+    var API_SAVED = null;
+    try { API_SAVED = localStorage.getItem('markgo:api'); } catch (e) {}
+    var API_BASE = API_PARAM || API_SAVED || (location.hostname.endsWith('github.io')
       ? 'https://markgo-api.onrender.com'
       : 'http://127.0.0.1:8000');
 
