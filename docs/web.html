@@ -559,17 +559,6 @@
           <span class="drop-note">or drop it here - up to 30 MB</span>
         </button>
         <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
-
-  <div class="modal" id="rename-modal" hidden>
-    <div class="modal-card">
-      <h2>Rename file</h2>
-      <input class="modal-input" id="rename-input" type="text" spellcheck="false" autocomplete="off">
-      <div class="modal-actions">
-        <button class="button" id="rename-cancel" type="button">Cancel</button>
-        <button class="button primary" id="rename-save" type="button">Save</button>
-      </div>
-    </div>
-  </div>
       </div>
 
       <!-- 2. ready -->
@@ -656,6 +645,17 @@
       </div>
     </section>
   </main>
+
+  <div class="modal" id="rename-modal" hidden>
+    <div class="modal-card">
+      <h2>Rename file</h2>
+      <input class="modal-input" id="rename-input" type="text" spellcheck="false" autocomplete="off">
+      <div class="modal-actions">
+        <button class="button" id="rename-cancel" type="button">Cancel</button>
+        <button class="button primary" id="rename-save" type="button">Save</button>
+      </div>
+    </div>
+  </div>
 
   <script>
     // Set this to the URL of the deployed API (web/server.py) once you host it.
