@@ -154,6 +154,7 @@
     .filechip-name { font: 600 13px/16px var(--font-family); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .filechip-size { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); margin-left: auto; flex: none; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    #step-ready .actions { width: 100%; justify-content: flex-end; }
 
     .ring { width: 116px; height: 116px; position: relative; display: grid; place-items: center; }
     .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
@@ -464,8 +465,8 @@
           <span class="filechip-size" id="file-size"></span>
         </div>
         <div class="actions">
-          <button class="button primary" id="continue" type="button">Continue</button>
           <button class="button" id="change" type="button">Choose another file</button>
+          <button class="button primary" id="continue" type="button">Continue</button>
         </div>
       </div>
 
