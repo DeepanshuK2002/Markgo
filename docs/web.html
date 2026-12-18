@@ -170,13 +170,61 @@
       overflow-y: auto; display: flex; flex-direction: column;
       align-items: center; gap: 22px; padding: 24px 16px;
     }
-    .pages img {
+    .pages > img {
       display: block; width: auto; height: auto;
       max-width: min(800px, 100%);
       border-radius: 4px; background: #fff;
       box-shadow: 0 8px 30px #00000073, 0 0 0 1px #ffffff1a;
     }
-    .pages img:only-child { margin-top: auto; margin-bottom: auto; }
+    .pages > img:only-child { margin-top: auto; margin-bottom: auto; }
+
+    /* breadcrumb (top-left of the preview column) */
+    .breadcrumb {
+      display: flex; align-items: center; gap: 7px;
+      font: 500 11px/14px var(--font-family);
+      color: var(--systemTertiary);
+      padding: 0 2px;
+    }
+    .breadcrumb a { color: var(--systemSecondary); }
+    .breadcrumb a:hover { color: var(--systemPrimary); }
+    .breadcrumb .sep { opacity: .55; }
+    .breadcrumb .current { color: var(--systemPrimary); }
+
+    /* before/after comparison slider */
+    .cmp {
+      position: relative;
+      width: 100%;
+      user-select: none;
+      border-radius: 4px;
+      overflow: hidden;
+      box-shadow: 0 8px 30px #00000073, 0 0 0 1px #ffffff1a;
+    }
+    .cmp .before-img { display: block; width: 100%; height: auto; background: #fff; }
+    .cmp .after-img { position: absolute; inset: 0; width: 100%; height: 100%; background: #fff; }
+    .cmp .divider {
+      position: absolute; top: 0; bottom: 0; left: 50%;
+      width: 28px; margin-left: -14px;
+      cursor: ew-resize;
+      touch-action: none;
+    }
+    .cmp .divider .line {
+      position: absolute; top: 0; bottom: 0; left: 50%;
+      width: 2px; margin-left: -1px;
+      background: rgba(255, 255, 255, .9);
+      box-shadow: 0 0 6px #00000066;
+    }
+    .cmp .divider .handle {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 34px; height: 34px;
+      border-radius: 50%;
+      background: #111;
+      border: 1px solid rgba(255, 255, 255, .28);
+      color: #fff;
+      display: grid; place-items: center;
+      box-shadow: 0 2px 10px #00000080;
+      pointer-events: none;
+    }
 
     /* preview page: two sections, no top bar */
     body.previewing {
@@ -236,6 +284,7 @@
       z-index: 2;
       align-self: flex-start;
     }
+    body.previewing .done-main > .breadcrumb { margin: 14px 18px 0; }
     body.previewing .done-main > .stats { margin: 0 18px; }
     body.previewing .pages {
       flex: none;
@@ -348,8 +397,16 @@
       <!-- 4. done -->
       <div class="step hidden" id="step-done">
         <div class="done-main">
+          <nav class="breadcrumb" aria-label="Breadcrumb">
+            <a href="index.html">Home</a>
+            <span class="sep">/</span>
+            <a href="web.html">Web version</a>
+            <span class="sep">/</span>
+            <span class="current">Preview</span>
+          </nav>
           <div class="tabs">
-            <button type="button" data-tab="before" class="active">Before</button>
+            <button type="button" data-tab="compare" class="active">Compare</button>
+            <button type="button" data-tab="before">Before</button>
             <button type="button" data-tab="after">After</button>
           </div>
           <p class="stats" id="stats"></p>
@@ -396,7 +453,7 @@
       ? 'https://markgo-api.onrender.com'
       : 'http://127.0.0.1:8000');
 
-    var state = { file: null, before: [], after: [], tab: 'before', pdfB64: '', filename: 'cleaned.pdf', url: '' };
+    var state = { file: null, before: [], after: [], tab: 'compare', pdfB64: '', filename: 'cleaned.pdf', url: '' };
     var $ = function (id) { return document.getElementById(id); };
 
     var steps = ['step-pick', 'step-ready', 'step-busy', 'step-done', 'step-error'];
@@ -445,7 +502,7 @@
     $('retry').addEventListener('click', function () { show('step-pick'); });
     $('again').addEventListener('click', function () {
       if (state.url) URL.revokeObjectURL(state.url);
-      state = { file: null, before: [], after: [], tab: 'before', pdfB64: '', filename: 'cleaned.pdf', url: '' };
+      state = { file: null, before: [], after: [], tab: 'compare', pdfB64: '', filename: 'cleaned.pdf', url: '' };
       $('file-input').value = '';
       show('step-pick');
     });
@@ -513,16 +570,80 @@
       return state.url;
     }
 
+    var split = 50;
+    var dragging = null;
+
+    function setSplit(value) {
+      split = Math.max(0, Math.min(100, value));
+      Array.prototype.forEach.call(
+        document.querySelectorAll('.cmp'), function (box) {
+          var after = box.querySelector('.after-img');
+          var divider = box.querySelector('.divider');
+          if (after) after.style.clipPath = 'inset(0 ' + (100 - split) + '% 0 0)';
+          if (divider) divider.style.left = split + '%';
+        });
+    }
+
+    function moveSplit(event, box) {
+      var rect = box.getBoundingClientRect();
+      if (!rect.width) return;
+      setSplit((event.clientX - rect.left) / rect.width * 100);
+    }
+
+    function buildCompare(beforeB64, afterB64) {
+      var box = document.createElement('div');
+      box.className = 'cmp';
+      var before = document.createElement('img');
+      before.className = 'before-img';
+      before.src = 'data:image/png;base64,' + beforeB64;
+      before.alt = 'Original page';
+      var after = document.createElement('img');
+      after.className = 'after-img';
+      after.src = 'data:image/png;base64,' + afterB64;
+      after.alt = 'Cleaned page';
+      var divider = document.createElement('div');
+      divider.className = 'divider';
+      divider.innerHTML =
+        '<span class="line"></span>' +
+        '<span class="handle">' +
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6-6 6 6 6M15 6l6 6-6 6"/></svg>' +
+        '</span>';
+      divider.addEventListener('pointerdown', function (event) {
+        divider.setPointerCapture(event.pointerId);
+        dragging = box;
+        moveSplit(event, box);
+        event.preventDefault();
+      });
+      divider.addEventListener('pointermove', function (event) {
+        if (dragging === box) moveSplit(event, box);
+      });
+      ['pointerup', 'pointercancel'].forEach(function (type) {
+        divider.addEventListener(type, function () { dragging = null; });
+      });
+      box.appendChild(before);
+      box.appendChild(after);
+      box.appendChild(divider);
+      return box;
+    }
+
     function renderPages() {
-      var pages = state.tab === 'before' ? state.before : state.after;
       var container = $('pages');
       container.innerHTML = '';
-      pages.forEach(function (b64) {
-        var img = document.createElement('img');
-        img.src = 'data:image/png;base64,' + b64;
-        img.alt = 'Page preview';
-        container.appendChild(img);
-      });
+      if (state.tab === 'compare') {
+        var total = Math.min(state.before.length, state.after.length);
+        for (var i = 0; i < total; i++) {
+          container.appendChild(buildCompare(state.before[i], state.after[i]));
+        }
+        setSplit(split);
+      } else {
+        var pages = state.tab === 'before' ? state.before : state.after;
+        pages.forEach(function (b64) {
+          var img = document.createElement('img');
+          img.src = 'data:image/png;base64,' + b64;
+          img.alt = 'Page preview';
+          container.appendChild(img);
+        });
+      }
       container.scrollTop = 0;
     }
 
