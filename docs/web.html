@@ -36,6 +36,8 @@
       --containerInnerStroke: #000;
       --containerInnerStrokeAlpha: .1;
       --radius-pill: 1000px;
+      --preview-bg: #f5f5f7;
+      --actions-bg: #ffffff;
       --spring-soft: linear(0, .0085, .0314, .0656, .108, .1564, .2088, .2634, .319, .3744, .4287, .4814, .5318, .5796, .6246, .6666, .7054, .7412, .774, .8038, .8307, .8549, .8766, .8959, .9129, .928, .9411, .9525, .9624, .9709, .9782, .9843, .9894, .9937, .9972, 1, 1.0023, 1.004, 1.0054, 1.0064, 1.007, 1.0075, 1.0077, 1.0077, 1.0076, 1.0074, 1.0072, 1.0068, 1.0064, 1.006, 1.0056, 1.0052, 1.0047, 1.0043, 1.0039, 1.0035, 1.0032, 1.0028, 1.0025, 1.0022, 1);
       color-scheme: light;
     }
@@ -51,6 +53,8 @@
       --shelfBG: #ffffff0d;
       --containerInnerStroke: #fff;
       --containerInnerStrokeAlpha: .25;
+      --preview-bg: #1f1f1f;
+      --actions-bg: #2a2a2a;
       color-scheme: dark;
     }
     *, :before, :after { box-sizing: border-box; }
@@ -217,6 +221,39 @@
       color: var(--systemTertiary);
       text-align: center;
     }
+
+    /* live re-clean: the preview blurs and rebuilds under a small spinner */
+    body.reconstructing .pages {
+      filter: blur(4px);
+      opacity: .7;
+      animation: reconstruct 1.6s ease-in-out infinite alternate;
+      pointer-events: none;
+    }
+    @keyframes reconstruct {
+      from { transform: scale(1.005); opacity: .55; }
+      to { transform: scale(1.015); opacity: .8; }
+    }
+    .reclean {
+      position: fixed; top: 0; left: 0; width: 60%; height: 100dvh;
+      display: none; place-items: center;
+      z-index: 6;
+      pointer-events: none;
+    }
+    body.reconstructing .reclean { display: grid; }
+    .reclean-inner {
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      border: 1px solid var(--labelDivider);
+      background: color-mix(in srgb, var(--preview-bg) 72%, transparent);
+      backdrop-filter: blur(8px);
+    }
+    .reclean .spinner { width: 28px; height: 28px; border-width: 2.5px; }
+    .reclean-text {
+      font: 400 11px/14px var(--font-family);
+      color: var(--systemSecondary);
+      text-align: center;
+    }
     .cmp {
       position: relative;
       width: 100%;
@@ -268,20 +305,6 @@
     }
 
     /* preview page: two sections, no top bar */
-    body.previewing {
-      --pageBG: #1f1f1f;
-      --systemPrimary: #ffffffeb;
-      --systemSecondary: #ffffffa3;
-      --systemTertiary: #fff6;
-      --systemQuaternary: #ffffff1a;
-      --systemQuinary: #ffffff0d;
-      --shelfBG: #ffffff0d;
-      --tracklistHoverColor: #ffffff0f;
-      --labelDivider: #ffffff1a;
-      --containerInnerStroke: #fff;
-      --containerInnerStrokeAlpha: .25;
-      color-scheme: dark;
-    }
     body.previewing { overflow: hidden; height: 100dvh; }
     body.previewing .site-nav { display: none; }
     body.previewing .tool { max-width: none; margin: 0; padding: 0; }
@@ -301,7 +324,7 @@
       flex: 0 0 60%;
       width: 60%;
       min-width: 0;
-      background: #1f1f1f;
+      background: var(--preview-bg);
       padding: 0;
       display: flex;
       flex-direction: column;
@@ -309,7 +332,7 @@
       overflow-y: auto;
       overflow-x: hidden;
       scrollbar-width: thin;
-      scrollbar-color: #ffffff33 transparent;
+      scrollbar-color: color-mix(in srgb, var(--systemTertiary) 40%, transparent) transparent;
     }
     body.previewing .done-main::-webkit-scrollbar { width: 8px; }
     body.previewing .done-main::-webkit-scrollbar-track { background: transparent; }
@@ -341,7 +364,7 @@
       right: 0;
       width: 40%;
       height: 100dvh;
-      background: #2a2a2a;
+      background: var(--actions-bg);
       padding: 24px;
       display: flex;
       flex-direction: column;
@@ -470,6 +493,12 @@
             <p class="done-sub" id="done-sub">All pages have been processed.</p>
           </div>
           <div class="pages" id="pages"></div>
+          <div class="reclean" id="reclean" aria-hidden="true">
+            <div class="reclean-inner">
+              <div class="spinner"></div>
+              <div class="reclean-text">Reconstructing preview…</div>
+            </div>
+          </div>
         </div>
         <aside class="done-side">
           <div class="filters collapsed" id="filters">
@@ -564,6 +593,7 @@
     $('change').addEventListener('click', function () { $('file-input').click(); });
     $('retry').addEventListener('click', function () { show('step-pick'); });
     $('again').addEventListener('click', function () {
+      document.body.classList.remove('reconstructing');
       if (state.url) URL.revokeObjectURL(state.url);
       state = { file: null, before: [], after: [], pdfB64: '', filename: 'cleaned.pdf', url: '', requestId: state.requestId };
       $('file-input').value = '';
@@ -581,12 +611,16 @@
       return options;
     }
 
-    function clean(options) {
+    function clean(options, keepPreview) {
       if (!state.file) return;
-      show('step-busy');
-      $('ring-box').classList.add('indeterminate');
-      $('ring-label').textContent = '';
-      $('busy-text').innerHTML = '<strong>Working</strong> - removing watermarks…';
+      if (keepPreview) {
+        document.body.classList.add('reconstructing');
+      } else {
+        show('step-busy');
+        $('ring-box').classList.add('indeterminate');
+        $('ring-label').textContent = '';
+        $('busy-text').innerHTML = '<strong>Working</strong> - removing watermarks…';
+      }
 
       var body = new FormData();
       body.append('file', state.file, state.file.name);
@@ -619,10 +653,15 @@
           $('download').setAttribute('href', url);
           $('download').setAttribute('download', state.filename);
           renderPages();
-          show('step-done');
+          if (keepPreview) {
+            document.body.classList.remove('reconstructing');
+          } else {
+            show('step-done');
+          }
         })
         .catch(function (error) {
           if (requestId !== state.requestId) return;
+          document.body.classList.remove('reconstructing');
           $('ring-box').classList.remove('indeterminate');
           $('error-text').innerHTML = '<strong>Could not clean this PDF</strong>' +
             error.message + '<br>Is the Markgo web API running?';
@@ -734,7 +773,7 @@
           if (!state.file) return;
           clearTimeout(filterTimer);
           filterTimer = setTimeout(function () {
-            clean(currentFilters());
+            clean(currentFilters(), true);
           }, 400);
         });
       });
