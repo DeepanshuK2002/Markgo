@@ -183,6 +183,7 @@
       --containerInnerStrokeAlpha: .25;
       color-scheme: dark;
     }
+    body.previewing { overflow: hidden; height: 100dvh; }
     body.previewing .site-nav { display: none; }
     body.previewing .tool { max-width: none; margin: 0; padding: 0; }
     body.previewing .panel {
@@ -194,6 +195,7 @@
       height: 100dvh;
       display: flex;
       flex-direction: column;
+      overflow: hidden;
     }
     body.previewing #step-done { flex: 1; min-height: 0; flex-direction: row; align-items: stretch; gap: 0; }
     body.previewing .done-main {
@@ -205,23 +207,31 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+      overflow: hidden;
     }
     body.previewing .done-side {
-      flex: 0 0 40%;
+      position: fixed;
+      top: 0;
+      right: 0;
       width: 40%;
+      height: 100dvh;
       background: #2a2a2a;
       padding: 24px;
       display: flex;
       flex-direction: column;
       gap: 10px;
       justify-content: flex-end;
+      overflow: hidden;
+      z-index: 5;
     }
     body.previewing .done-side .button { width: 100%; }
     body.previewing .pages { flex: 1; min-height: 0; max-height: none; }
     @media (max-width: 700px) {
+      body.previewing { overflow: auto; height: auto; }
       body.previewing #step-done { flex-direction: column; }
       body.previewing .done-main,
       body.previewing .done-side { flex: 1 1 auto; width: 100%; }
+      body.previewing .done-side { position: static; height: auto; }
     }
 
     .error-text { color: var(--systemSecondary); text-align: center; max-width: 480px; }
