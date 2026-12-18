@@ -227,6 +227,7 @@
               <span class="file-name" id="file-name">document.pdf</span>
               <span class="file-size" id="file-size"></span>
             </div>
+            <button class="button primary" id="next-file" type="button">Next</button>
           </div>
 
           <div class="stage-empty hidden" id="stage-busy">
@@ -295,10 +296,10 @@
       action.disabled = false;
       action.className = 'button side-action primary';
       if (phase === 'empty') {
-        action.textContent = 'Clean PDF';
+        action.textContent = 'Next';
         action.disabled = true;
       } else if (phase === 'ready') {
-        action.textContent = 'Clean PDF';
+        action.textContent = 'Next';
       } else if (phase === 'busy') {
         action.textContent = 'Working…';
         action.disabled = true;
@@ -354,6 +355,8 @@
     document.addEventListener('drop', function (e) {
       if (e.dataTransfer.files.length) pick(e.dataTransfer.files[0]);
     });
+
+    $('next-file').addEventListener('click', function () { clean(); });
 
     $('side-action').addEventListener('click', function () {
       if (state.phase === 'ready') { clean(); }
