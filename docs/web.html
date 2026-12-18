@@ -39,6 +39,7 @@
       --preview-bg: #f5f5f7;
       --actions-bg: #ffffff;
       --page-shadow: 0 2px 8px rgba(0, 0, 0, .06), 0 8px 24px rgba(0, 0, 0, .08);
+      --menu-shadow: 0 2px 8px rgba(0, 0, 0, .10), 0 8px 24px rgba(0, 0, 0, .16);
       --spring-soft: linear(0, .0085, .0314, .0656, .108, .1564, .2088, .2634, .319, .3744, .4287, .4814, .5318, .5796, .6246, .6666, .7054, .7412, .774, .8038, .8307, .8549, .8766, .8959, .9129, .928, .9411, .9525, .9624, .9709, .9782, .9843, .9894, .9937, .9972, 1, 1.0023, 1.004, 1.0054, 1.0064, 1.007, 1.0075, 1.0077, 1.0077, 1.0076, 1.0074, 1.0072, 1.0068, 1.0064, 1.006, 1.0056, 1.0052, 1.0047, 1.0043, 1.0039, 1.0035, 1.0032, 1.0028, 1.0025, 1.0022, 1);
       color-scheme: light;
     }
@@ -57,6 +58,7 @@
       --preview-bg: #1f1f1f;
       --actions-bg: #2a2a2a;
       --page-shadow: 0 2px 8px rgba(0, 0, 0, .35), 0 8px 24px rgba(0, 0, 0, .45);
+      --menu-shadow: 0 2px 8px rgba(0, 0, 0, .45), 0 8px 24px rgba(0, 0, 0, .55);
       color-scheme: dark;
     }
     *, :before, :after { box-sizing: border-box; }
@@ -167,8 +169,12 @@
     .result.active { box-shadow: inset 0 0 0 1.5px var(--keyColor); }
     .result-name { flex: 1; min-width: 0; font: 500 12px/15px var(--font-family); overflow: hidden; white-space: nowrap; }
     .marquee-track { display: inline-flex; gap: 40px; white-space: nowrap; will-change: transform; }
+    .marquee-track .marquee-text + .marquee-text { visibility: hidden; }
     .result-name.marquee .marquee-track {
       animation: name-marquee var(--marquee-duration, 8s) linear infinite;
+    }
+    .result-name.marquee .marquee-track .marquee-text + .marquee-text {
+      visibility: visible;
     }
     @keyframes name-marquee {
       from { transform: translateX(0); }
@@ -176,11 +182,11 @@
     }
     .result a {
       flex: none; font: 600 11px/14px var(--font-family);
-      color: var(--systemPrimary);
-      background: var(--systemQuaternary);
+      color: #fff;
+      background: var(--keyColor);
       border-radius: 999px; padding: 4px 10px;
     }
-    .result a:hover { background: var(--systemPrimary); color: var(--pageBG); }
+    .result a:hover { background: var(--keyColor-rollover); }
     .result { position: relative; }
     .result-index {
       flex: none;
@@ -196,7 +202,7 @@
       border-radius: 6px;
       color: var(--systemSecondary);
     }
-    .result-dots:hover { background: var(--systemQuaternary); color: var(--systemPrimary); }
+    .result-dots:hover { background: var(--systemQuaternary); color: var(--systemPrimary); box-shadow: 0 2px 6px rgba(0, 0, 0, .25); }
     .result-menu {
       position: fixed; z-index: 50;
       min-width: 132px;
@@ -204,7 +210,7 @@
       border: 1px solid var(--labelDivider);
       border-radius: 10px;
       padding: 4px;
-      box-shadow: 0 10px 30px #00000059;
+      box-shadow: var(--menu-shadow);
       display: flex; flex-direction: column;
     }
     .result-menu-item {
@@ -592,7 +598,7 @@
           </div>
           <div class="results" id="results"></div>
           <div class="side-fill"></div>
-          <button class="button" id="download-all" type="button">Download all</button>
+          <button class="button primary" id="download-all" type="button">Download all</button>
           <button class="button" id="again" type="button">Clean another</button>
         </aside>
       </div>
@@ -902,10 +908,12 @@
 
         row.appendChild(indexLabel);
         row.appendChild(name);
-        row.appendChild(link);
+        if (state.results.length > 1) row.appendChild(link);
         row.appendChild(dots);
         list.appendChild(row);
       });
+      $('download-all').textContent = state.results.length === 1
+        ? 'Download' : 'Download all';
     }
 
     function closeResultMenu() {
