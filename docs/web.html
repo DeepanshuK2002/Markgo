@@ -167,7 +167,7 @@
     .pages {
       width: 100%; flex: 1; min-height: 0; max-height: 54vh;
       overflow-y: auto; display: flex; flex-direction: column;
-      align-items: center; gap: 22px; padding: 24px 16px;
+      align-items: center; gap: 22px; padding: 24px 0;
     }
     .pages > img {
       display: block; width: 80%; height: auto;
@@ -188,6 +188,19 @@
     .breadcrumb a:hover { color: var(--systemPrimary); }
     .breadcrumb .sep { opacity: .55; }
     .breadcrumb .current { color: var(--systemPrimary); }
+    .breadcrumb .crumb-theme {
+      margin-left: auto;
+      width: 22px;
+      height: 22px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      color: var(--systemTertiary);
+    }
+    .breadcrumb .crumb-theme:hover {
+      color: var(--systemPrimary);
+      background: var(--tracklistHoverColor);
+    }
 
     /* before/after comparison slider */
     .page {
@@ -307,12 +320,12 @@
     body.previewing .done-main::-webkit-scrollbar-thumb:hover { background: #ffffff40; }
     body.previewing .done-main > .breadcrumb { margin: 14px 18px 0; }
     body.previewing .done-head {
-      margin: 12px 18px 0;
-      padding: 10px 2px;
-      position: sticky;
-      top: 0;
-      z-index: 2;
-      background: #1f1f1f;
+      width: 80%;
+      max-width: 850px;
+      margin: 10px auto 0;
+      padding: 0 0 6px;
+      position: static;
+      background: transparent;
     }
     body.previewing .done-main > .stats { margin: 0 18px; }
     body.previewing .pages {
@@ -391,8 +404,8 @@
     </a>
     <div class="site-actions">
       <a class="nav-link" href="index.html">Back to site</a>
-      <button class="icon-button" id="theme-toggle" aria-label="Switch appearance">
-        <svg id="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/></svg>
+      <button class="icon-button js-theme-toggle" aria-label="Switch appearance">
+        <svg class="js-theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/></svg>
       </button>
     </div>
   </header>
@@ -448,6 +461,9 @@
             <a href="web.html">Web version</a>
             <span class="sep">/</span>
             <span class="current">Preview</span>
+            <button class="crumb-theme js-theme-toggle" type="button" aria-label="Switch appearance">
+              <svg class="js-theme-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/></svg>
+            </button>
           </nav>
           <div class="done-head" id="done-head">
             <h1 class="done-title" id="done-title">Done! Here's a preview of the first 3 pages</h1>
@@ -456,8 +472,8 @@
           <div class="pages" id="pages"></div>
         </div>
         <aside class="done-side">
-          <div class="filters" id="filters">
-            <button class="filters-head" id="filters-toggle" type="button" aria-expanded="true">
+          <div class="filters collapsed" id="filters">
+            <button class="filters-head" id="filters-toggle" type="button" aria-expanded="false">
               Removal filters
               <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></svg>
             </button>
@@ -475,7 +491,6 @@
             </div>
           </div>
           <div class="side-fill"></div>
-          <button class="button" id="convert" type="button">Apply filters</button>
           <a class="button primary" id="download" href="#" download>Download cleaned PDF</a>
           <button class="button" id="again" type="button">Clean another</button>
         </aside>
@@ -501,7 +516,7 @@
       ? 'https://markgo-api.onrender.com'
       : 'http://127.0.0.1:8000');
 
-    var state = { file: null, before: [], after: [], tab: 'compare', pdfB64: '', filename: 'cleaned.pdf', url: '' };
+    var state = { file: null, before: [], after: [], pdfB64: '', filename: 'cleaned.pdf', url: '', requestId: 0 };
     var $ = function (id) { return document.getElementById(id); };
 
     var steps = ['step-pick', 'step-ready', 'step-busy', 'step-done', 'step-error'];
@@ -550,13 +565,12 @@
     $('retry').addEventListener('click', function () { show('step-pick'); });
     $('again').addEventListener('click', function () {
       if (state.url) URL.revokeObjectURL(state.url);
-      state = { file: null, before: [], after: [], tab: 'compare', pdfB64: '', filename: 'cleaned.pdf', url: '' };
+      state = { file: null, before: [], after: [], pdfB64: '', filename: 'cleaned.pdf', url: '', requestId: state.requestId };
       $('file-input').value = '';
       show('step-pick');
     });
 
     $('continue').addEventListener('click', function () { clean(null); });
-    $('convert').addEventListener('click', function () { clean(currentFilters()); });
 
     function currentFilters() {
       var options = {};
@@ -577,6 +591,7 @@
       var body = new FormData();
       body.append('file', state.file, state.file.name);
       if (options) body.append('options', JSON.stringify(options));
+      var requestId = ++state.requestId;
       fetch(API_BASE + '/api/clean', { method: 'POST', body: body })
         .then(function (response) {
           if (!response.ok) {
@@ -587,6 +602,7 @@
           return response.json();
         })
         .then(function (data) {
+          if (requestId !== state.requestId) return;  // a newer clean won
           $('ring-box').classList.remove('indeterminate');
           state.before = data.before || [];
           state.after = data.after || [];
@@ -606,6 +622,7 @@
           show('step-done');
         })
         .catch(function (error) {
+          if (requestId !== state.requestId) return;
           $('ring-box').classList.remove('indeterminate');
           $('error-text').innerHTML = '<strong>Could not clean this PDF</strong>' +
             error.message + '<br>Is the Markgo web API running?';
@@ -632,7 +649,7 @@
         document.querySelectorAll('.cmp'), function (box) {
           var after = box.querySelector('.after-img');
           var divider = box.querySelector('.divider');
-          if (after) after.style.clipPath = 'inset(0 ' + (100 - split) + '% 0 0)';
+          if (after) after.style.clipPath = 'inset(0 0 0 ' + split + '%)';
           if (divider) divider.style.left = split + '%';
         });
     }
@@ -710,23 +727,41 @@
       this.setAttribute('aria-expanded', String(!collapsed));
     });
 
+    var filterTimer = null;
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.filters input[data-key]'), function (input) {
+        input.addEventListener('change', function () {
+          if (!state.file) return;
+          clearTimeout(filterTimer);
+          filterTimer = setTimeout(function () {
+            clean(currentFilters());
+          }, 400);
+        });
+      });
+
     // appearance toggle (same storage key as the main site)
     (function () {
       var root = document.documentElement;
-      var button = $('theme-toggle');
-      var icon = $('theme-icon');
+      var buttons = document.querySelectorAll('.js-theme-toggle');
+      var icons = document.querySelectorAll('.js-theme-icon');
       var moon = '<path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/>';
       var sun = '<circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/>';
       function paint() {
         var dark = root.dataset.theme === 'dark';
-        icon.innerHTML = dark ? sun : moon;
-        button.setAttribute('aria-label', dark ? 'Switch to light appearance' : 'Switch to dark appearance');
+        Array.prototype.forEach.call(icons, function (icon) {
+          icon.innerHTML = dark ? sun : moon;
+        });
+        Array.prototype.forEach.call(buttons, function (button) {
+          button.setAttribute('aria-label', dark ? 'Switch to light appearance' : 'Switch to dark appearance');
+        });
       }
-      button.addEventListener('click', function () {
-        var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-        root.dataset.theme = next;
-        try { localStorage.setItem('markgo:theme', next); } catch (e) {}
-        paint();
+      Array.prototype.forEach.call(buttons, function (button) {
+        button.addEventListener('click', function () {
+          var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          root.dataset.theme = next;
+          try { localStorage.setItem('markgo:theme', next); } catch (e) {}
+          paint();
+        });
       });
       paint();
     })();
