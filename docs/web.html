@@ -165,8 +165,18 @@
     .tabs button { font: 500 12px/15px var(--font-family); color: var(--systemSecondary); border-radius: 6px; padding: 5px 12px; }
     .tabs button.active { background: var(--pageBG); color: var(--systemPrimary); box-shadow: 0 1px 3px #00000026; }
     .stats { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); }
-    .pages { width: 100%; flex: 1; min-height: 0; max-height: 54vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
-    .pages img { width: 100%; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px #00000033; }
+    .pages {
+      width: 100%; flex: 1; min-height: 0; max-height: 54vh;
+      overflow-y: auto; display: flex; flex-direction: column;
+      align-items: center; gap: 22px; padding: 24px 16px;
+    }
+    .pages img {
+      display: block; width: auto; height: auto;
+      max-width: min(800px, 100%);
+      border-radius: 4px; background: #fff;
+      box-shadow: 0 8px 30px #00000073, 0 0 0 1px #ffffff1a;
+    }
+    .pages img:only-child { margin-top: auto; margin-bottom: auto; }
 
     /* preview page: two sections, no top bar */
     body.previewing {
