@@ -173,6 +173,33 @@
       border-radius: 999px; padding: 4px 10px;
     }
     .result a:hover { background: var(--systemPrimary); color: var(--pageBG); }
+    .result { position: relative; }
+    .result-dots {
+      flex: none; width: 22px; height: 22px;
+      display: grid; place-items: center;
+      border-radius: 6px;
+      color: var(--systemSecondary);
+    }
+    .result-dots:hover { background: var(--systemQuaternary); color: var(--systemPrimary); }
+    .result-menu {
+      position: absolute; top: 32px; left: 4px; z-index: 10;
+      min-width: 132px;
+      background: var(--pageBG);
+      border: 1px solid var(--labelDivider);
+      border-radius: 10px;
+      padding: 4px;
+      box-shadow: 0 10px 30px #00000059;
+      display: flex; flex-direction: column;
+    }
+    .result-menu-item {
+      text-align: left;
+      font: 400 12px/15px var(--font-family);
+      padding: 7px 10px;
+      border-radius: 6px;
+      color: var(--systemPrimary);
+    }
+    .result-menu-item:hover { background: var(--tracklistHoverColor); }
+    .result-menu-item.danger { color: var(--keyColor); }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
     #step-ready .actions { width: 100%; justify-content: flex-end; }
 
@@ -547,8 +574,9 @@
               <label class="filter"><input type="checkbox" data-key="link_text">Connected link text</label>
             </div>
           </div>
-          <div class="side-fill"></div>
           <div class="results" id="results"></div>
+          <div class="side-fill"></div>
+          <button class="button" id="download-all" type="button">Download all</button>
           <button class="button" id="again" type="button">Clean another</button>
         </aside>
       </div>
@@ -785,6 +813,18 @@
       show('step-done');
     }
 
+    function resultDownloadHref(result) {
+      return result.blobUrl ||
+        (API_BASE + '/api/jobs/' + result.jobId + '/download');
+    }
+
+    function resultDownloadName(result) {
+      if (!result.blobUrl) return '';
+      return result.renamed
+        ? result.name
+        : result.name.replace(/\.pdf$/i, '') + ' Markgo.pdf';
+    }
+
     function renderResults() {
       var list = $('results');
       list.innerHTML = '';
@@ -792,25 +832,119 @@
         var row = document.createElement('div');
         row.className = 'result' + (index === state.active ? ' active' : '');
         row.addEventListener('click', function (event) {
-          if (event.target.tagName === 'A') return;
+          if (event.target.closest('a') || event.target.closest('button')) return;
           state.active = index;
           showResult();
         });
+
+        var dots = document.createElement('button');
+        dots.type = 'button';
+        dots.className = 'result-dots';
+        dots.setAttribute('aria-label', 'File options');
+        dots.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>';
+        dots.addEventListener('click', function (event) {
+          event.stopPropagation();
+          openResultMenu(row, result);
+        });
+
         var name = document.createElement('span');
         name.className = 'result-name';
         name.textContent = result.name;
+
         var link = document.createElement('a');
         link.textContent = 'Download';
-        link.href = result.blobUrl ||
-          (API_BASE + '/api/jobs/' + result.jobId + '/download');
-        if (result.blobUrl) {
-          link.download = result.name.replace(/\.pdf$/i, '') + ' Markgo.pdf';
-        }
+        link.href = resultDownloadHref(result);
+        var dlName = resultDownloadName(result);
+        if (dlName) link.download = dlName;
+
+        row.appendChild(dots);
         row.appendChild(name);
         row.appendChild(link);
         list.appendChild(row);
       });
     }
+
+    function closeResultMenu() {
+      var open = document.querySelector('.result-menu');
+      if (open) open.remove();
+    }
+
+    function openResultMenu(anchor, result) {
+      closeResultMenu();
+      var menu = document.createElement('div');
+      menu.className = 'result-menu';
+      [
+        ['Delete', true, function () { deleteResult(result); }],
+        ['Rename', false, function () { renameResult(result); }],
+        ['Select', false, function () {
+          state.active = state.results.indexOf(result);
+          showResult();
+        }],
+      ].forEach(function (entry) {
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'result-menu-item' + (entry[1] ? ' danger' : '');
+        item.textContent = entry[0];
+        item.addEventListener('click', function (event) {
+          event.stopPropagation();
+          closeResultMenu();
+          entry[2]();
+        });
+        menu.appendChild(item);
+      });
+      anchor.appendChild(menu);
+      setTimeout(function () {
+        document.addEventListener('click', closeResultMenu, { once: true });
+      }, 0);
+    }
+
+    function deleteResult(result) {
+      var index = state.results.indexOf(result);
+      if (index < 0) return;
+      if (result.blobUrl) URL.revokeObjectURL(result.blobUrl);
+      state.results.splice(index, 1);
+      if (!state.results.length) {
+        state.active = 0;
+        show('step-pick');
+        return;
+      }
+      if (state.active >= state.results.length) {
+        state.active = state.results.length - 1;
+      }
+      showResult();
+    }
+
+    function renameResult(result) {
+      var proposed = result.name.replace(/\.pdf$/i, '');
+      var name = window.prompt('Rename file', proposed);
+      if (name === null) return;
+      name = name.trim();
+      if (!name) return;
+      if (!/\.pdf$/i.test(name)) name += '.pdf';
+      fetch(resultDownloadHref(result))
+        .then(function (response) { return response.blob(); })
+        .then(function (blob) {
+          if (result.blobUrl) URL.revokeObjectURL(result.blobUrl);
+          result.blobUrl = URL.createObjectURL(blob);
+          result.name = name;
+          result.renamed = true;
+          renderResults();
+        });
+    }
+
+    $('download-all').addEventListener('click', function () {
+      state.results.forEach(function (result, index) {
+        setTimeout(function () {
+          var link = document.createElement('a');
+          link.href = resultDownloadHref(result);
+          var dlName = resultDownloadName(result);
+          if (dlName) link.download = dlName;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }, index * 700);
+      });
+    });
 
     function currentFilters() {
       var options = {};
