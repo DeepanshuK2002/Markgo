@@ -70,7 +70,7 @@ def _cleanup() -> None:
 
 def _public(job: dict) -> dict:
     return {key: job.get(key) for key in
-            ("status", "page", "total", "error", "pages", "removed")}
+            ("status", "page", "total", "error", "pages", "removed", "name")}
 
 
 def _run(job_id: str, src: Path) -> None:
