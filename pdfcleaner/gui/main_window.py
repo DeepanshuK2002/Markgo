@@ -394,6 +394,8 @@ class _AboutDialog(QDialog):
         layout.addWidget(description)
 
         for text, url in (
+            ("Website: deepanshuk2002.github.io/Markgo",
+             "https://deepanshuk2002.github.io/Markgo/"),
             ("GitHub repository", "https://github.com/DeepanshuK2002/Markgo"),
             ("Creator: @DeepanshuK2002", "https://github.com/DeepanshuK2002"),
         ):
