@@ -14,6 +14,15 @@ Open `docs/web.html` in a browser (or serve `docs/` with
 `python -m http.server 8081`). On localhost the page talks to
 `http://127.0.0.1:8000` automatically.
 
+To start the API and a free Cloudflare quick tunnel together:
+
+```powershell
+.\start-web.ps1
+```
+
+It prints the public URL; open
+`web.html?api=https://that-url` once and the page remembers it.
+
 ## Deploy
 
 Any host that can run a Python web service works (Render, Fly.io, Railway,
