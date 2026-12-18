@@ -222,6 +222,41 @@
     }
     .result-menu-item:hover { background: var(--tracklistHoverColor); }
     .result-menu-item.danger { color: var(--keyColor); }
+
+    /* rename modal */
+    .modal {
+      position: fixed; inset: 0; z-index: 100;
+      display: grid; place-items: center;
+      background: rgba(0, 0, 0, .45);
+      backdrop-filter: blur(2px);
+      padding: 16px;
+    }
+    .modal[hidden] { display: none; }
+    .modal-card {
+      width: min(420px, 100%);
+      background: var(--pageBG);
+      border: 1px solid var(--labelDivider);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: var(--menu-shadow);
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .modal-card h2 { font: 700 20px/24px var(--font-family); letter-spacing: -.02em; }
+    .modal-input {
+      width: 100%;
+      background: var(--systemQuinary);
+      border: 1px solid var(--labelDivider);
+      border-radius: 10px;
+      color: var(--systemPrimary);
+      font: 400 14px/18px var(--font-family);
+      padding: 11px 12px;
+      outline: none;
+    }
+    .modal-input:focus {
+      border-color: var(--keyColor);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--keyColor) 25%, transparent);
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
     #step-ready .actions { width: 100%; justify-content: flex-end; }
 
@@ -524,6 +559,17 @@
           <span class="drop-note">or drop it here - up to 30 MB</span>
         </button>
         <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
+
+  <div class="modal" id="rename-modal" hidden>
+    <div class="modal-card">
+      <h2>Rename file</h2>
+      <input class="modal-input" id="rename-input" type="text" spellcheck="false" autocomplete="off">
+      <div class="modal-actions">
+        <button class="button" id="rename-cancel" type="button">Cancel</button>
+        <button class="button primary" id="rename-save" type="button">Save</button>
+      </div>
+    </div>
+  </div>
       </div>
 
       <!-- 2. ready -->
@@ -969,13 +1015,28 @@
       showResult();
     }
 
+    var renameTarget = null;
+
     function renameResult(result) {
-      var proposed = result.name.replace(/\.pdf$/i, '');
-      var name = window.prompt('Rename file', proposed);
-      if (name === null) return;
-      name = name.trim();
+      renameTarget = result;
+      $('rename-input').value = result.name.replace(/\.pdf$/i, '');
+      $('rename-modal').hidden = false;
+      $('rename-input').focus();
+      $('rename-input').select();
+    }
+
+    function closeRename() {
+      $('rename-modal').hidden = true;
+      renameTarget = null;
+    }
+
+    function saveRename() {
+      if (!renameTarget) return;
+      var name = $('rename-input').value.trim();
       if (!name) return;
       if (!/\.pdf$/i.test(name)) name += '.pdf';
+      var result = renameTarget;
+      closeRename();
       fetch(resultDownloadHref(result))
         .then(function (response) { return response.blob(); })
         .then(function (blob) {
@@ -986,6 +1047,16 @@
           renderResults();
         });
     }
+
+    $('rename-cancel').addEventListener('click', closeRename);
+    $('rename-save').addEventListener('click', saveRename);
+    $('rename-input').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') saveRename();
+      if (event.key === 'Escape') closeRename();
+    });
+    $('rename-modal').addEventListener('click', function (event) {
+      if (event.target === this) closeRename();
+    });
 
     $('download-all').addEventListener('click', function () {
       state.results.forEach(function (result, index) {
