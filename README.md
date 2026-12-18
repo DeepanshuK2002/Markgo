@@ -101,6 +101,15 @@ Tests:
 pytest tests
 ```
 
+## Web version (optional)
+
+The website can offer a browser version backed by the same engine. The API
+lives in `web/server.py` and the guided page in `docs/web.html` (upload →
+progress → before/after preview → download). It is a small FastAPI service you
+host yourself - see `web/README.md` for the one-command local run and the
+deployment steps. Without a deployed API the page stays in its "API not
+reachable" state.
+
 ## Build the standalone executable
 
 Fast start-up (folder build):
@@ -149,6 +158,8 @@ assets/
   fonts/                   Geist Sans / Geist Mono (SIL Open Font License)
   icons/                   app logo, window controls, check and trash icons
 tests/test_engine.py       engine tests on real and synthetic PDFs
+web/server.py              optional FastAPI service for the web version
+web/README.md              how to run and deploy the web API
 pdf_cleaner.spec           PyInstaller folder build
 markgo_release.spec        PyInstaller single-file release build
 ```

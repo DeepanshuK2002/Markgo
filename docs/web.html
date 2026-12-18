@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Markgo web - clean a PDF in your browser</title>
+  <meta name="description" content="Try Markgo without installing: upload a PDF, remove its watermarks and download the cleaned file.">
+  <link rel="icon" href="favicon.png">
+  <script>
+    try {
+      var t = localStorage.getItem('markgo:theme');
+      var dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    } catch (e) {}
+  </script>
+  <style>
+    @font-face {
+      font-family: "DM Sans";
+      src: url("DMSans-Variable.ttf") format("truetype-variations");
+      font-weight: 100 1000;
+      font-display: swap;
+    }
+    :root {
+      --font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --pageBG: #fff;
+      --systemPrimary: #000000e0;
+      --systemSecondary: #0000008f;
+      --systemTertiary: #0000007a;
+      --systemQuaternary: #0000001a;
+      --systemQuinary: #0000000d;
+      --keyColor: #f73e40;
+      --keyColor-rollover: #e32e31;
+      --labelDivider: #00000026;
+      --tracklistHoverColor: #0000000f;
+      --shelfBG: #0000000d;
+      --containerInnerStroke: #000;
+      --containerInnerStrokeAlpha: .1;
+      --radius-pill: 1000px;
+      --spring-soft: linear(0, .0085, .0314, .0656, .108, .1564, .2088, .2634, .319, .3744, .4287, .4814, .5318, .5796, .6246, .6666, .7054, .7412, .774, .8038, .8307, .8549, .8766, .8959, .9129, .928, .9411, .9525, .9624, .9709, .9782, .9843, .9894, .9937, .9972, 1, 1.0023, 1.004, 1.0054, 1.0064, 1.007, 1.0075, 1.0077, 1.0077, 1.0076, 1.0074, 1.0072, 1.0068, 1.0064, 1.006, 1.0056, 1.0052, 1.0047, 1.0043, 1.0039, 1.0035, 1.0032, 1.0028, 1.0025, 1.0022, 1);
+      color-scheme: light;
+    }
+    :root[data-theme=dark] {
+      --pageBG: #1f1f1f;
+      --systemPrimary: #ffffffeb;
+      --systemSecondary: #ffffffa3;
+      --systemTertiary: #fff6;
+      --systemQuaternary: #ffffff1a;
+      --systemQuinary: #ffffff0d;
+      --labelDivider: #ffffff1a;
+      --tracklistHoverColor: #ffffff0f;
+      --shelfBG: #ffffff0d;
+      --containerInnerStroke: #fff;
+      --containerInnerStrokeAlpha: .25;
+      color-scheme: dark;
+    }
+    *, :before, :after { box-sizing: border-box; }
+    * { margin: 0; }
+    body {
+      background: var(--pageBG);
+      color: var(--systemPrimary);
+      font: 400 13px/18px var(--font-family);
+      min-height: 100dvh;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color .25s ease, color .25s ease;
+    }
+    button { font: inherit; color: inherit; cursor: pointer; background: 0 0; border: 0; padding: 0; }
+    a { color: inherit; text-decoration: none; }
+    img { display: block; }
+    .site-nav {
+      height: 68px; padding: 0 25px; align-items: center; gap: 16px; display: flex;
+      background: linear-gradient(to bottom, var(--pageBG) 0%, var(--pageBG) 64%, transparent 100%);
+      position: sticky; top: 0; z-index: 30;
+    }
+    .brand { flex: none; align-items: center; gap: 10px; display: flex; }
+    .brand-mark { width: 24px; height: 24px; }
+    .brand-name { font: 700 17px/22px var(--font-family); letter-spacing: -.01em; }
+    .site-actions { flex: none; align-items: center; gap: 6px; margin-left: auto; display: flex; }
+    .icon-button { width: 32px; height: 32px; color: var(--systemSecondary); border-radius: 50%; display: grid; place-items: center; transition: background-color .1s, color .1s; }
+    .icon-button:hover { background: var(--tracklistHoverColor); color: var(--systemPrimary); }
+    a.nav-link { font: 600 13px/16px var(--font-family); color: var(--systemSecondary); padding: 6px 12px; border-radius: 8px; }
+    a.nav-link:hover { background: var(--tracklistHoverColor); color: var(--systemPrimary); }
+
+    .tool { max-width: 720px; margin: 0 auto; padding: 32px 25px 64px; }
+    .hero { text-align: center; padding: 18px 0 30px; }
+    .hero-title { font: 700 clamp(28px, 4.4vw, 40px)/1.1 var(--font-family); letter-spacing: -.025em; }
+    .hero-sub { font: 400 17px/22px var(--font-family); color: var(--systemSecondary); margin-top: 12px; }
+
+    .panel {
+      background: var(--shelfBG);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--containerInnerStroke) calc(var(--containerInnerStrokeAlpha) * 50%), transparent);
+      border-radius: 18px;
+      padding: 22px;
+      min-height: 300px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .step { width: 100%; flex-direction: column; align-items: center; gap: 14px; display: flex; }
+    .hidden { display: none !important; }
+
+    .dropzone {
+      width: 100%;
+      min-height: 240px;
+      border-radius: 14px;
+      border: 1.5px dashed color-mix(in srgb, var(--containerInnerStroke) 30%, transparent);
+      background: transparent;
+      color: var(--systemSecondary);
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      display: flex;
+      transition: border-color .15s, background-color .15s, color .15s;
+      padding: 24px;
+    }
+    .dropzone:hover, .dropzone.over { border-color: var(--keyColor); background: var(--tracklistHoverColor); color: var(--systemPrimary); }
+    .drop-title { font: 600 17px/22px var(--font-family); color: var(--systemPrimary); }
+    .drop-note { font: 400 12px/15px var(--font-family); color: var(--systemTertiary); }
+
+    .button {
+      border-radius: var(--radius-pill);
+      background: var(--systemQuinary);
+      color: var(--systemPrimary);
+      font: 600 12px/15px var(--font-family);
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      padding: 10px 18px;
+      display: inline-flex;
+      transition: background-color .1s, transform .15s var(--spring-soft);
+    }
+    .button:hover { background: var(--systemQuaternary); }
+    .button:active { transform: scale(.97); }
+    .button.primary { background: var(--keyColor); color: #fff; }
+    .button.primary:hover { background: var(--keyColor-rollover); }
+    .button:disabled { opacity: .45; cursor: default; }
+
+    .filechip {
+      width: 100%;
+      background: var(--systemQuinary);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .filechip svg { flex: none; color: var(--keyColor); }
+    .filechip-name { font: 600 13px/16px var(--font-family); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .filechip-size { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); margin-left: auto; flex: none; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+    .ring { width: 116px; height: 116px; position: relative; display: grid; place-items: center; }
+    .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+    .ring circle { fill: none; stroke-width: 5; }
+    .ring .bg { stroke: var(--systemQuaternary); }
+    .ring .fg { stroke: var(--keyColor); stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
+    .ring span { font: 700 20px/24px var(--font-family); letter-spacing: -.02em; }
+    .busy-text { font: 500 13px/16px var(--font-family); color: var(--systemSecondary); text-align: center; }
+    .busy-text strong { color: var(--systemPrimary); font-weight: 600; }
+
+    .tabs { display: flex; gap: 2px; background: var(--systemQuinary); border-radius: 8px; padding: 2px; }
+    .tabs button { font: 500 12px/15px var(--font-family); color: var(--systemSecondary); border-radius: 6px; padding: 5px 12px; }
+    .tabs button.active { background: var(--pageBG); color: var(--systemPrimary); box-shadow: 0 1px 3px #00000026; }
+    .stats { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); text-align: center; }
+    .pages { width: 100%; max-height: 46vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
+    .pages img { width: 100%; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px #00000033; }
+
+    .error-text { color: var(--systemSecondary); text-align: center; max-width: 480px; }
+    .error-text strong { display: block; color: var(--systemPrimary); font: 600 15px/20px var(--font-family); margin-bottom: 4px; }
+
+    @media (min-width: 1000px) { .site-nav, .tool { padding-left: 40px; padding-right: 40px; } }
+    @media (max-width: 520px) { .panel { padding: 14px; } }
+  </style>
+</head>
+<body>
+  <header class="site-nav">
+    <a class="brand" href="index.html">
+      <img class="brand-mark" src="logo.svg" alt="Markgo logo">
+      <span class="brand-name">Markgo</span>
+    </a>
+    <div class="site-actions">
+      <a class="nav-link" href="index.html">Back to site</a>
+      <button class="icon-button" id="theme-toggle" aria-label="Switch appearance">
+        <svg id="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="tool">
+    <section class="hero">
+      <h1 class="hero-title">Clean a PDF right here.</h1>
+      <p class="hero-sub">Nothing to install - pick a file, let Markgo strip the watermarks, download the result.</p>
+    </section>
+
+    <section class="panel">
+      <!-- 1. pick -->
+      <div class="step" id="step-pick">
+        <button class="dropzone" id="dropzone" type="button">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <span class="drop-title">Click to choose a PDF</span>
+          <span class="drop-note">or drop it here - up to 30 MB</span>
+        </button>
+        <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+      </div>
+
+      <!-- 2. ready -->
+      <div class="step hidden" id="step-ready">
+        <div class="filechip">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg>
+          <span class="filechip-name" id="file-name">document.pdf</span>
+          <span class="filechip-size" id="file-size"></span>
+        </div>
+        <div class="actions">
+          <button class="button primary" id="continue" type="button">Continue</button>
+          <button class="button" id="change" type="button">Choose another file</button>
+        </div>
+      </div>
+
+      <!-- 3. busy -->
+      <div class="step hidden" id="step-busy">
+        <div class="ring">
+          <svg width="116" height="116" viewBox="0 0 116 116">
+            <circle class="bg" cx="58" cy="58" r="52"></circle>
+            <circle class="fg" id="ring" cx="58" cy="58" r="52" stroke-dasharray="326.7" stroke-dashoffset="326.7"></circle>
+          </svg>
+          <span id="ring-label">0%</span>
+        </div>
+        <p class="busy-text" id="busy-text"><strong>Analysing</strong> the document…</p>
+      </div>
+
+      <!-- 4. done -->
+      <div class="step hidden" id="step-done">
+        <div class="tabs">
+          <button type="button" data-tab="before" class="active">Before</button>
+          <button type="button" data-tab="after">After</button>
+        </div>
+        <p class="stats" id="stats"></p>
+        <div class="pages" id="pages"></div>
+        <div class="actions">
+          <a class="button primary" id="download" href="#" download>Download cleaned PDF</a>
+          <button class="button" id="again" type="button">Clean another</button>
+        </div>
+      </div>
+
+      <!-- 5. error -->
+      <div class="step hidden" id="step-error">
+        <p class="error-text" id="error-text"><strong>Something went wrong</strong></p>
+        <button class="button" id="retry" type="button">Try again</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Set this to the URL of the deployed API (web/server.py) once you host it.
+    // You can also override it at runtime: web.html?api=https://your-api.example.com
+    var API_PARAM = new URLSearchParams(location.search).get('api');
+    var API_BASE = API_PARAM || (location.hostname.endsWith('github.io')
+      ? 'https://markgo-api.onrender.com'
+      : 'http://127.0.0.1:8000');
+
+    var state = { file: null, id: null, before: [], after: [], tab: 'before' };
+    var $ = function (id) { return document.getElementById(id); };
+
+    var steps = ['step-pick', 'step-ready', 'step-busy', 'step-done', 'step-error'];
+    function show(name) {
+      steps.forEach(function (s) { $(s).classList.toggle('hidden', s !== name); });
+    }
+
+    function humanSize(bytes) {
+      if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+      return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    }
+
+    function pick(file) {
+      if (!file) return;
+      if (!/\.pdf$/i.test(file.name)) {
+        $('error-text').innerHTML = '<strong>Not a PDF</strong>Choose a PDF file to clean.';
+        show('step-error');
+        return;
+      }
+      state.file = file;
+      $('file-name').textContent = file.name;
+      $('file-size').textContent = humanSize(file.size);
+      show('step-ready');
+    }
+
+    $('dropzone').addEventListener('click', function () { $('file-input').click(); });
+    $('file-input').addEventListener('change', function () { pick(this.files[0]); });
+    ['dragenter', 'dragover'].forEach(function (type) {
+      $('dropzone').addEventListener(type, function (e) {
+        e.preventDefault(); this.classList.add('over');
+      });
+    });
+    ['dragleave', 'drop'].forEach(function (type) {
+      $('dropzone').addEventListener(type, function (e) {
+        e.preventDefault(); this.classList.remove('over');
+      });
+    });
+    $('dropzone').addEventListener('drop', function (e) {
+      if (e.dataTransfer.files.length) pick(e.dataTransfer.files[0]);
+    });
+    $('change').addEventListener('click', function () { $('file-input').click(); });
+    $('retry').addEventListener('click', function () { show('step-pick'); });
+    $('again').addEventListener('click', function () {
+      state = { file: null, id: null, before: [], after: [], tab: 'before' };
+      $('file-input').value = '';
+      show('step-pick');
+    });
+
+    var CIRC = 2 * Math.PI * 52;
+
+    function setProgress(fraction, text) {
+      var f = Math.max(0, Math.min(1, fraction));
+      $('ring').setAttribute('stroke-dashoffset', String(CIRC * (1 - f)));
+      $('ring-label').textContent = Math.round(f * 100) + '%';
+      if (text) $('busy-text').innerHTML = text;
+    }
+
+    $('continue').addEventListener('click', function () {
+      if (!state.file) return;
+      show('step-busy');
+      setProgress(0.04, '<strong>Uploading</strong> the file…');
+
+      var body = new FormData();
+      body.append('file', state.file, state.file.name);
+      fetch(API_BASE + '/api/jobs', { method: 'POST', body: body })
+        .then(function (response) {
+          if (!response.ok) return response.json().then(function (data) {
+            throw new Error(data.detail || 'Upload failed.');
+          });
+          return response.json();
+        })
+        .then(function (data) {
+          state.id = data.id;
+          poll();
+        })
+        .catch(function (error) {
+          $('error-text').innerHTML = '<strong>Upload failed</strong>' + error.message +
+            '<br>Is the Markgo web API running?';
+          show('step-error');
+        });
+    });
+
+    function poll() {
+      fetch(API_BASE + '/api/jobs/' + state.id)
+        .then(function (response) { return response.json(); })
+        .then(function (job) {
+          if (job.status === 'error') {
+            $('error-text').innerHTML = '<strong>Could not clean this PDF</strong>' +
+              (job.error || 'Unknown error.');
+            show('step-error');
+            return;
+          }
+          if (job.status === 'done') {
+            setProgress(1, '<strong>Done</strong> - preparing the preview…');
+            loadPreview();
+            return;
+          }
+          var fraction = 0.08;
+          var text = '<strong>Analysing</strong> the document…';
+          if (job.status === 'cleaning' && job.total) {
+            fraction = 0.15 + 0.75 * (job.page / job.total);
+            text = '<strong>Removing</strong> watermarks - page ' + job.page +
+              ' of ' + job.total;
+          } else if (job.status === 'rendering') {
+            fraction = 0.94;
+            text = '<strong>Rendering</strong> the preview…';
+          }
+          setProgress(fraction, text);
+          setTimeout(poll, 600);
+        })
+        .catch(function () {
+          $('error-text').innerHTML = '<strong>Connection lost</strong>' +
+            'Could not reach the Markgo web API.';
+          show('step-error');
+        });
+    }
+
+    function loadPreview() {
+      fetch(API_BASE + '/api/jobs/' + state.id + '/preview')
+        .then(function (response) { return response.json(); })
+        .then(function (data) {
+          state.before = data.before || [];
+          state.after = data.after || [];
+          $('download').setAttribute('href',
+            API_BASE + '/api/jobs/' + state.id + '/download');
+          fetch(API_BASE + '/api/jobs/' + state.id)
+            .then(function (r) { return r.json(); })
+            .then(function (job) {
+              $('stats').textContent = job.pages + ' pages · ' +
+                (job.removed || 'nothing removed');
+              renderPages();
+              show('step-done');
+            });
+        })
+        .catch(function () {
+          $('error-text').innerHTML = '<strong>Preview failed</strong>' +
+            'The file was cleaned, but the preview could not be loaded.';
+          show('step-error');
+        });
+    }
+
+    function renderPages() {
+      var pages = state.tab === 'before' ? state.before : state.after;
+      var container = $('pages');
+      container.innerHTML = '';
+      pages.forEach(function (b64) {
+        var img = document.createElement('img');
+        img.src = 'data:image/png;base64,' + b64;
+        img.alt = 'Page preview';
+        container.appendChild(img);
+      });
+      container.scrollTop = 0;
+    }
+
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.tabs button'), function (button) {
+        button.addEventListener('click', function () {
+          state.tab = button.dataset.tab;
+          Array.prototype.forEach.call(
+            document.querySelectorAll('.tabs button'), function (other) {
+              other.classList.toggle('active', other === button);
+            });
+          renderPages();
+        });
+      });
+
+    // appearance toggle (same storage key as the main site)
+    (function () {
+      var root = document.documentElement;
+      var button = $('theme-toggle');
+      var icon = $('theme-icon');
+      var moon = '<path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/>';
+      var sun = '<circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/>';
+      function paint() {
+        var dark = root.dataset.theme === 'dark';
+        icon.innerHTML = dark ? sun : moon;
+        button.setAttribute('aria-label', dark ? 'Switch to light appearance' : 'Switch to dark appearance');
+      }
+      button.addEventListener('click', function () {
+        var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        try { localStorage.setItem('markgo:theme', next); } catch (e) {}
+        paint();
+      });
+      paint();
+    })();
+  </script>
+</body>
+</html>
