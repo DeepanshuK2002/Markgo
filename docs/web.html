@@ -169,15 +169,59 @@
     .pages img { width: 100%; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px #00000033; }
 
     /* preview page: two sections, no top bar */
+    body.previewing {
+      --pageBG: #1f1f1f;
+      --systemPrimary: #ffffffeb;
+      --systemSecondary: #ffffffa3;
+      --systemTertiary: #fff6;
+      --systemQuaternary: #ffffff1a;
+      --systemQuinary: #ffffff0d;
+      --shelfBG: #ffffff0d;
+      --tracklistHoverColor: #ffffff0f;
+      --labelDivider: #ffffff1a;
+      --containerInnerStroke: #fff;
+      --containerInnerStrokeAlpha: .25;
+      color-scheme: dark;
+    }
     body.previewing .site-nav { display: none; }
-    body.previewing .tool { max-width: 1100px; padding-top: 20px; }
-    #step-done { flex-direction: row; align-items: stretch; gap: 16px; }
-    .done-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-    .done-side { width: 230px; flex: none; display: flex; flex-direction: column; gap: 8px; justify-content: flex-end; }
-    .done-side .button { width: 100%; }
+    body.previewing .tool { max-width: none; margin: 0; padding: 0; }
+    body.previewing .panel {
+      padding: 0;
+      border-radius: 0;
+      box-shadow: none;
+      background: transparent;
+      min-height: 0;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    body.previewing #step-done { flex: 1; min-height: 0; flex-direction: row; align-items: stretch; gap: 0; }
+    body.previewing .done-main {
+      flex: 0 0 60%;
+      width: 60%;
+      min-width: 0;
+      background: #1f1f1f;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    body.previewing .done-side {
+      flex: 0 0 40%;
+      width: 40%;
+      background: #2a2a2a;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+    body.previewing .done-side .button { width: 100%; }
+    body.previewing .pages { flex: 1; min-height: 0; max-height: none; }
     @media (max-width: 700px) {
-      #step-done { flex-direction: column; }
-      .done-side { width: 100%; }
+      body.previewing #step-done { flex-direction: column; }
+      body.previewing .done-main,
+      body.previewing .done-side { flex: 1 1 auto; width: 100%; }
     }
 
     .error-text { color: var(--systemSecondary); text-align: center; max-width: 480px; }
