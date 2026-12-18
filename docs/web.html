@@ -256,10 +256,24 @@
       flex-direction: column;
       gap: 10px;
       justify-content: flex-end;
-      overflow: hidden;
+      overflow-y: auto;
+      overflow-x: hidden;
       z-index: 5;
     }
     body.previewing .done-side .button { width: 100%; }
+    .filters { display: flex; flex-direction: column; gap: 0; }
+    .filters-title { font: 700 20px/24px var(--font-family); letter-spacing: -.02em; margin-bottom: 8px; }
+    .filter {
+      display: flex; align-items: center; gap: 9px;
+      padding: 5px 2px;
+      font: 400 12.5px/16px var(--font-family);
+      color: var(--systemSecondary);
+      cursor: pointer;
+      border-radius: 7px;
+    }
+    .filter:hover { background: var(--tracklistHoverColor); color: var(--systemPrimary); }
+    .filter input { accent-color: var(--keyColor); width: 14px; height: 14px; margin: 0; cursor: pointer; flex: none; }
+    .side-fill { flex: 1; min-height: 8px; }
     @media (max-width: 700px) {
       body.previewing { overflow: auto; height: auto; }
       body.previewing #step-done { flex-direction: column; }
@@ -342,6 +356,21 @@
           <div class="pages" id="pages"></div>
         </div>
         <aside class="done-side">
+          <div class="filters">
+            <div class="filters-title">Removal filters</div>
+            <label class="filter"><input type="checkbox" data-key="header" checked>Page headers</label>
+            <label class="filter"><input type="checkbox" data-key="footer" checked>Page footers</label>
+            <label class="filter"><input type="checkbox" data-key="text" checked>Repeated text</label>
+            <label class="filter"><input type="checkbox" data-key="artifact" checked>Watermark layers</label>
+            <label class="filter"><input type="checkbox" data-key="overlay_image" checked>Banner images</label>
+            <label class="filter"><input type="checkbox" data-key="annotation" checked>Watermark annotations</label>
+            <label class="filter"><input type="checkbox" data-key="stamp" checked>Full-page stamps</label>
+            <label class="filter"><input type="checkbox" data-key="ocg" checked>Optional-content layers</label>
+            <label class="filter"><input type="checkbox" data-key="hyperlink">Hyperlinks</label>
+            <label class="filter"><input type="checkbox" data-key="link_text">Connected link text</label>
+          </div>
+          <div class="side-fill"></div>
+          <button class="button" id="convert" type="button">Apply filters</button>
           <a class="button primary" id="download" href="#" download>Download cleaned PDF</a>
           <button class="button" id="again" type="button">Clean another</button>
         </aside>
@@ -421,7 +450,19 @@
       show('step-pick');
     });
 
-    $('continue').addEventListener('click', function () {
+    $('continue').addEventListener('click', function () { clean(null); });
+    $('convert').addEventListener('click', function () { clean(currentFilters()); });
+
+    function currentFilters() {
+      var options = {};
+      Array.prototype.forEach.call(
+        document.querySelectorAll('.filters input[data-key]'), function (input) {
+          options[input.dataset.key] = input.checked;
+        });
+      return options;
+    }
+
+    function clean(options) {
       if (!state.file) return;
       show('step-busy');
       $('ring-box').classList.add('indeterminate');
@@ -430,6 +471,7 @@
 
       var body = new FormData();
       body.append('file', state.file, state.file.name);
+      if (options) body.append('options', JSON.stringify(options));
       fetch(API_BASE + '/api/clean', { method: 'POST', body: body })
         .then(function (response) {
           if (!response.ok) {
@@ -459,7 +501,7 @@
             error.message + '<br>Is the Markgo web API running?';
           show('step-error');
         });
-    });
+    }
 
     function makeDownload() {
       var binary = atob(state.pdfB64);

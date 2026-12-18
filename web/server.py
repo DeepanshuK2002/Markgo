@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
 import shutil
 import tempfile
 import threading
@@ -21,7 +22,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
@@ -121,7 +122,7 @@ async def _read_upload(file: UploadFile) -> tuple[bytes, str]:
     return data, Path(name).stem
 
 
-def _process(src: Path) -> dict:
+def _process(src: Path, options: CleanOptions | None = None) -> dict:
     """Clean one file and render a small preview (blocking)."""
     analysis = analyze_pdf(src)
     if analysis.encrypted:
@@ -129,7 +130,7 @@ def _process(src: Path) -> dict:
     if not analysis.ok:
         raise ValueError(analysis.error or "This PDF could not be read.")
     out = src.parent / "cleaned.pdf"
-    result = clean_pdf(src, out, CleanOptions())
+    result = clean_pdf(src, out, options or CleanOptions())
     if not result.ok:
         raise ValueError(result.error or "Cleaning failed.")
     total = min(page_count(src), SYNC_PAGES)
@@ -142,20 +143,32 @@ def _process(src: Path) -> dict:
 
 
 @app.post("/api/clean")
-async def clean_in_one_request(file: UploadFile = File(...)) -> dict:
+async def clean_in_one_request(file: UploadFile = File(...),
+                               options: str = Form("")) -> dict:
     """Stateless variant for serverless hosts: upload in, result out.
 
     Returns the preview images and the cleaned PDF (base64) in one response,
-    so no job state has to survive between requests.
+    so no job state has to survive between requests. ``options`` is an
+    optional JSON object with ``CleanOptions`` booleans.
     """
     data, stem = await _read_upload(file)
+    chosen = CleanOptions()
+    if options:
+        try:
+            parsed = json.loads(options)
+        except Exception:
+            raise HTTPException(400, "Invalid options.")
+        if isinstance(parsed, dict):
+            for key, value in parsed.items():
+                if key in CleanOptions.__dataclass_fields__ and isinstance(value, bool):
+                    setattr(chosen, key, value)
     job_dir = ROOT / uuid.uuid4().hex
     job_dir.mkdir(parents=True, exist_ok=True)
     src = job_dir / "input.pdf"
     src.write_bytes(data)
     loop = asyncio.get_running_loop()
     try:
-        payload = await loop.run_in_executor(EXECUTOR, _process, src)
+        payload = await loop.run_in_executor(EXECUTOR, _process, src, chosen)
         output = payload.pop("output")
         payload["pdf"] = base64.b64encode(output.read_bytes()).decode()
         payload["filename"] = f"{stem} Markgo.pdf"
