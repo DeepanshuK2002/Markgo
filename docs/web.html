@@ -161,12 +161,24 @@
     .busy-text { font: 500 13px/16px var(--font-family); color: var(--systemSecondary); text-align: center; }
     .busy-text strong { color: var(--systemPrimary); font-weight: 600; }
 
-    .tabs { display: flex; gap: 2px; background: var(--systemQuinary); border-radius: 8px; padding: 2px; }
+    .tabs { display: flex; gap: 2px; background: var(--systemQuinary); border-radius: 8px; padding: 2px; align-self: flex-start; }
     .tabs button { font: 500 12px/15px var(--font-family); color: var(--systemSecondary); border-radius: 6px; padding: 5px 12px; }
     .tabs button.active { background: var(--pageBG); color: var(--systemPrimary); box-shadow: 0 1px 3px #00000026; }
-    .stats { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); text-align: center; }
-    .pages { width: 100%; max-height: 46vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
+    .stats { font: 400 11px/14px var(--font-family); color: var(--systemTertiary); }
+    .pages { width: 100%; flex: 1; min-height: 0; max-height: 54vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
     .pages img { width: 100%; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px #00000033; }
+
+    /* preview page: two sections, no top bar */
+    body.previewing .site-nav { display: none; }
+    body.previewing .tool { max-width: 1100px; padding-top: 20px; }
+    #step-done { flex-direction: row; align-items: stretch; gap: 16px; }
+    .done-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+    .done-side { width: 230px; flex: none; display: flex; flex-direction: column; gap: 8px; justify-content: flex-end; }
+    .done-side .button { width: 100%; }
+    @media (max-width: 700px) {
+      #step-done { flex-direction: column; }
+      .done-side { width: 100%; }
+    }
 
     .error-text { color: var(--systemSecondary); text-align: center; max-width: 480px; }
     .error-text strong { display: block; color: var(--systemPrimary); font: 600 15px/20px var(--font-family); margin-bottom: 4px; }
@@ -233,16 +245,18 @@
 
       <!-- 4. done -->
       <div class="step hidden" id="step-done">
-        <div class="tabs">
-          <button type="button" data-tab="before" class="active">Before</button>
-          <button type="button" data-tab="after">After</button>
+        <div class="done-main">
+          <div class="tabs">
+            <button type="button" data-tab="before" class="active">Before</button>
+            <button type="button" data-tab="after">After</button>
+          </div>
+          <p class="stats" id="stats"></p>
+          <div class="pages" id="pages"></div>
         </div>
-        <p class="stats" id="stats"></p>
-        <div class="pages" id="pages"></div>
-        <div class="actions">
+        <aside class="done-side">
           <a class="button primary" id="download" href="#" download>Download cleaned PDF</a>
           <button class="button" id="again" type="button">Clean another</button>
-        </div>
+        </aside>
       </div>
 
       <!-- 5. error -->
@@ -271,8 +285,10 @@
     var steps = ['step-pick', 'step-ready', 'step-busy', 'step-done', 'step-error'];
     function show(name) {
       steps.forEach(function (s) { $(s).classList.toggle('hidden', s !== name); });
-      // the hero text steps aside only while the preview is on screen
-      $('hero').classList.toggle('hidden', name === 'step-done');
+      // the preview page hides the hero and the top bar
+      var preview = name === 'step-done';
+      $('hero').classList.toggle('hidden', preview);
+      document.body.classList.toggle('previewing', preview);
     }
 
     function humanSize(bytes) {
