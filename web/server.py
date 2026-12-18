@@ -69,11 +69,12 @@ def _cleanup() -> None:
 
 def _public(job: dict) -> dict:
     return {key: job.get(key) for key in
-            ("status", "page", "total", "error", "pages", "removed")}
+            ("status", "page", "total", "error", "pages", "removed", "name")}
 
 
 def _run(job_id: str, src: Path) -> None:
     job = JOBS[job_id]
+    options = job.get("options") or CleanOptions()
     try:
         job["status"] = "analysing"
         analysis = analyze_pdf(src)
@@ -92,7 +93,7 @@ def _run(job_id: str, src: Path) -> None:
             job["status"] = "cleaning"
             job["page"], job["total"] = page, total
 
-        result = clean_pdf(src, out, CleanOptions(), progress=progress)
+        result = clean_pdf(src, out, options, progress=progress)
         if not result.ok:
             job.update(status="error", error=result.error or "Cleaning failed.")
             return
@@ -177,9 +178,26 @@ async def create_job(file: UploadFile = File(...)) -> dict:
     src.write_bytes(data)
     with LOCK:
         JOBS[job_id] = {"created": time.time(), "dir": job_dir,
-                        "status": "queued", "page": 0, "total": 0,
-                        "name": stem}
-    threading.Thread(target=_run, args=(job_id, src), daemon=True).start()
+                        "status": "uploaded", "page": 0, "total": 0,
+                        "name": stem, "src": src, "options": None}
+    return {"id": job_id}
+
+
+@app.post("/api/jobs/{job_id}/start")
+def start_job(job_id: str, payload: dict | None = None) -> dict:
+    """Apply the removal options and start cleaning an uploaded job."""
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404, "Unknown or expired job.")
+    if job["status"] != "uploaded":
+        raise HTTPException(409, "This job was already started.")
+    options = CleanOptions()
+    for key, value in (payload or {}).items():
+        if key in CleanOptions.__dataclass_fields__ and isinstance(value, bool):
+            setattr(options, key, value)
+    job["options"] = options
+    job["status"] = "queued"
+    threading.Thread(target=_run, args=(job_id, job["src"]), daemon=True).start()
     return {"id": job_id}
 
 
