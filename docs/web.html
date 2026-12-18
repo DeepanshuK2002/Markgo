@@ -89,8 +89,6 @@
 
     .tool { flex: 1; min-height: 0; width: 100%; margin: 0; padding: 0 25px 0 0; display: flex; flex-direction: column; }
     .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: stretch; }
-    .workspace.single { grid-template-columns: minmax(0, 1fr); }
-    .workspace.single .side { display: none; }
     @media (max-width: 860px) { .workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; } }
 
     .stage {
@@ -442,9 +440,6 @@
     function showSide(id) {
       SIDES.forEach(function (s) { $(s).classList.toggle('hidden', s !== id); });
     }
-    function setLayout(single) {
-      document.querySelector('.workspace').classList.toggle('single', single);
-    }
 
     function humanSize(bytes) {
       if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
@@ -458,7 +453,6 @@
                 before: [], after: [], tab: 'before', filename: 'cleaned.pdf' };
       $('file-input').value = '';
       $('pages').innerHTML = '';
-      setLayout(true);
       showStage(['stage-pick']);
       showSide('side-pick');
     }
@@ -505,7 +499,6 @@
       $('up-name').textContent = file.name;
       $('upload-fill').style.width = '0%';
       $('up-speed').textContent = '0 MB/s';
-      setLayout(true);
       showStage(['stage-uploading']);
       showSide('side-pick');
 
@@ -538,7 +531,6 @@
         }
         state.jobId = JSON.parse(xhr.responseText).id;
         $('set-name').textContent = file.name;
-        setLayout(false);
         showStage(['stage-settings']);
         showSide('side-settings');
       };
@@ -580,7 +572,6 @@
             });
           }
           $('proc-name').textContent = state.file.name;
-          setLayout(true);
           showStage(['stage-processing']);
           showSide('side-processing');
           poll();
@@ -658,7 +649,6 @@
           $('download').setAttribute('href',
             API_BASE + '/api/jobs/' + state.jobId + '/download');
           renderPages();
-          setLayout(false);
           showStage(['stage-head', 'pages']);
           showSide('side-done');
         })
