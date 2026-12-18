@@ -155,6 +155,9 @@
     .ring .bg { stroke: var(--systemQuaternary); }
     .ring .fg { stroke: var(--keyColor); stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
     .ring span { font: 700 20px/24px var(--font-family); letter-spacing: -.02em; }
+    .ring.indeterminate svg { animation: ring-spin 1.1s linear infinite; }
+    .ring.indeterminate .fg { stroke-dasharray: 90 236.7; }
+    @keyframes ring-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
     .busy-text { font: 500 13px/16px var(--font-family); color: var(--systemSecondary); text-align: center; }
     .busy-text strong { color: var(--systemPrimary); font-weight: 600; }
 
@@ -218,7 +221,7 @@
 
       <!-- 3. busy -->
       <div class="step hidden" id="step-busy">
-        <div class="ring">
+        <div class="ring" id="ring-box">
           <svg width="116" height="116" viewBox="0 0 116 116">
             <circle class="bg" cx="58" cy="58" r="52"></circle>
             <circle class="fg" id="ring" cx="58" cy="58" r="52" stroke-dasharray="326.7" stroke-dashoffset="326.7"></circle>
@@ -258,7 +261,7 @@
       ? 'https://markgo-api.onrender.com'
       : 'http://127.0.0.1:8000');
 
-    var state = { file: null, id: null, before: [], after: [], tab: 'before' };
+    var state = { file: null, before: [], after: [], tab: 'before', pdfB64: '', filename: 'cleaned.pdf', url: '' };
     var $ = function (id) { return document.getElementById(id); };
 
     var steps = ['step-pick', 'step-ready', 'step-busy', 'step-done', 'step-error'];
@@ -302,102 +305,60 @@
     $('change').addEventListener('click', function () { $('file-input').click(); });
     $('retry').addEventListener('click', function () { show('step-pick'); });
     $('again').addEventListener('click', function () {
-      state = { file: null, id: null, before: [], after: [], tab: 'before' };
+      if (state.url) URL.revokeObjectURL(state.url);
+      state = { file: null, before: [], after: [], tab: 'before', pdfB64: '', filename: 'cleaned.pdf', url: '' };
       $('file-input').value = '';
       show('step-pick');
     });
 
-    var CIRC = 2 * Math.PI * 52;
-
-    function setProgress(fraction, text) {
-      var f = Math.max(0, Math.min(1, fraction));
-      $('ring').setAttribute('stroke-dashoffset', String(CIRC * (1 - f)));
-      $('ring-label').textContent = Math.round(f * 100) + '%';
-      if (text) $('busy-text').innerHTML = text;
-    }
-
     $('continue').addEventListener('click', function () {
       if (!state.file) return;
       show('step-busy');
-      setProgress(0.04, '<strong>Uploading</strong> the file…');
+      $('ring-box').classList.add('indeterminate');
+      $('ring-label').textContent = '';
+      $('busy-text').innerHTML = '<strong>Working</strong> - removing watermarks…';
 
       var body = new FormData();
       body.append('file', state.file, state.file.name);
-      fetch(API_BASE + '/api/jobs', { method: 'POST', body: body })
+      fetch(API_BASE + '/api/clean', { method: 'POST', body: body })
         .then(function (response) {
-          if (!response.ok) return response.json().then(function (data) {
-            throw new Error(data.detail || 'Upload failed.');
-          });
+          if (!response.ok) {
+            return response.json().then(function (data) {
+              throw new Error(data.detail || 'Cleaning failed.');
+            });
+          }
           return response.json();
         })
         .then(function (data) {
-          state.id = data.id;
-          poll();
+          $('ring-box').classList.remove('indeterminate');
+          state.before = data.before || [];
+          state.after = data.after || [];
+          state.pdfB64 = data.pdf || '';
+          state.filename = data.filename || 'cleaned.pdf';
+          $('stats').textContent = data.pages + ' pages · ' +
+            (data.removed || 'nothing removed');
+          var url = makeDownload();
+          $('download').setAttribute('href', url);
+          $('download').setAttribute('download', state.filename);
+          renderPages();
+          show('step-done');
         })
         .catch(function (error) {
-          $('error-text').innerHTML = '<strong>Upload failed</strong>' + error.message +
-            '<br>Is the Markgo web API running?';
+          $('ring-box').classList.remove('indeterminate');
+          $('error-text').innerHTML = '<strong>Could not clean this PDF</strong>' +
+            error.message + '<br>Is the Markgo web API running?';
           show('step-error');
         });
     });
 
-    function poll() {
-      fetch(API_BASE + '/api/jobs/' + state.id)
-        .then(function (response) { return response.json(); })
-        .then(function (job) {
-          if (job.status === 'error') {
-            $('error-text').innerHTML = '<strong>Could not clean this PDF</strong>' +
-              (job.error || 'Unknown error.');
-            show('step-error');
-            return;
-          }
-          if (job.status === 'done') {
-            setProgress(1, '<strong>Done</strong> - preparing the preview…');
-            loadPreview();
-            return;
-          }
-          var fraction = 0.08;
-          var text = '<strong>Analysing</strong> the document…';
-          if (job.status === 'cleaning' && job.total) {
-            fraction = 0.15 + 0.75 * (job.page / job.total);
-            text = '<strong>Removing</strong> watermarks - page ' + job.page +
-              ' of ' + job.total;
-          } else if (job.status === 'rendering') {
-            fraction = 0.94;
-            text = '<strong>Rendering</strong> the preview…';
-          }
-          setProgress(fraction, text);
-          setTimeout(poll, 600);
-        })
-        .catch(function () {
-          $('error-text').innerHTML = '<strong>Connection lost</strong>' +
-            'Could not reach the Markgo web API.';
-          show('step-error');
-        });
-    }
-
-    function loadPreview() {
-      fetch(API_BASE + '/api/jobs/' + state.id + '/preview')
-        .then(function (response) { return response.json(); })
-        .then(function (data) {
-          state.before = data.before || [];
-          state.after = data.after || [];
-          $('download').setAttribute('href',
-            API_BASE + '/api/jobs/' + state.id + '/download');
-          fetch(API_BASE + '/api/jobs/' + state.id)
-            .then(function (r) { return r.json(); })
-            .then(function (job) {
-              $('stats').textContent = job.pages + ' pages · ' +
-                (job.removed || 'nothing removed');
-              renderPages();
-              show('step-done');
-            });
-        })
-        .catch(function () {
-          $('error-text').innerHTML = '<strong>Preview failed</strong>' +
-            'The file was cleaned, but the preview could not be loaded.';
-          show('step-error');
-        });
+    function makeDownload() {
+      var binary = atob(state.pdfB64);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      var blob = new Blob([bytes], { type: 'application/pdf' });
+      if (state.url) URL.revokeObjectURL(state.url);
+      state.url = URL.createObjectURL(blob);
+      return state.url;
     }
 
     function renderPages() {

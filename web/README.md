@@ -27,15 +27,24 @@ open the page with `?api=https://your-service.example.com`.
 
 ## How it works
 
-- `POST /api/jobs` accepts one PDF (30 MB limit) and returns a job id.
-- `GET /api/jobs/{id}` reports `analysing → cleaning (page x/y) → rendering →
-  done` (or `error`).
-- `GET /api/jobs/{id}/preview` returns the first pages as before/after PNGs.
-- `GET /api/jobs/{id}/download` returns the cleaned PDF.
+Two API flavours, both backed by the same engine:
+
+- `POST /api/clean` - **one request, no state**: uploads a PDF and returns the
+  preview images plus the cleaned PDF (base64) in the JSON response. This is
+  the one the web page uses, and the only one that can run on serverless hosts
+  (Vercel, Cloudflare-style runtimes) because nothing has to survive between
+  requests. Keep the input small there: serverless response limits are around
+  4.5 MB.
+- `POST /api/jobs` - the job API: returns a job id, then
+  `GET /api/jobs/{id}` reports `analysing → cleaning (page x/y) → rendering →
+  done` (or `error`), `GET /api/jobs/{id}/preview` returns the first pages as
+  before/after PNGs and `GET /api/jobs/{id}/download` returns the cleaned PDF.
+  Better for a normal container host (Render, Fly.io, Railway, VPS) with big
+  files.
 
 Uploads are written to a temp folder, cleaned with the same structural engine
-as the desktop app, and deleted after 30 minutes (or when the temp folder is
-cleared). Nothing is stored permanently, and the original file is never
+as the desktop app, and deleted after 30 minutes (or immediately for
+`/api/clean`). Nothing is stored permanently, and the original file is never
 modified.
 
 The API only exposes the default removal options and no OCR; the desktop app

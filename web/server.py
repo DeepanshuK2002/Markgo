@@ -10,6 +10,7 @@ each upload is cleaned in memory-of-disk, served back once and deleted after
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import shutil
@@ -17,6 +18,7 @@ import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -30,11 +32,15 @@ from pdfcleaner.core.preview import page_count, render_page
 
 MAX_BYTES = 30 * 1024 * 1024
 PREVIEW_PAGES = 5
+PREVIEW_WIDTH = 800
+SYNC_PAGES = 3          # fewer pages for the one-request endpoint
+SYNC_WIDTH = 700
 JOB_TTL = 30 * 60
 
 ROOT = Path(tempfile.gettempdir()) / "markgo-web"
 JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
+EXECUTOR = ThreadPoolExecutor(max_workers=2)
 
 app = FastAPI(title="Markgo Web API", version="0.03")
 app.add_middleware(
@@ -103,9 +109,7 @@ def _run(job_id: str, src: Path) -> None:
         job.update(status="error", error=str(exc))
 
 
-@app.post("/api/jobs")
-async def create_job(file: UploadFile = File(...)) -> dict:
-    _cleanup()
+async def _read_upload(file: UploadFile) -> tuple[bytes, str]:
     name = (file.filename or "document.pdf").strip()
     if not name.lower().endswith(".pdf"):
         raise HTTPException(400, "Only PDF files are supported.")
@@ -114,7 +118,58 @@ async def create_job(file: UploadFile = File(...)) -> dict:
         raise HTTPException(413, "The PDF is too large (30 MB limit).")
     if not data.startswith(b"%PDF"):
         raise HTTPException(400, "That file is not a PDF.")
+    return data, Path(name).stem
 
+
+def _process(src: Path) -> dict:
+    """Clean one file and render a small preview (blocking)."""
+    analysis = analyze_pdf(src)
+    if analysis.encrypted:
+        raise ValueError("Password-protected PDFs are not supported here.")
+    if not analysis.ok:
+        raise ValueError(analysis.error or "This PDF could not be read.")
+    out = src.parent / "cleaned.pdf"
+    result = clean_pdf(src, out, CleanOptions())
+    if not result.ok:
+        raise ValueError(result.error or "Cleaning failed.")
+    total = min(page_count(src), SYNC_PAGES)
+    before = [_png_b64(render_page(src, i, max_width=SYNC_WIDTH))
+              for i in range(total)]
+    after = [_png_b64(render_page(out, i, max_width=SYNC_WIDTH))
+             for i in range(total)]
+    return {"output": out, "before": before, "after": after,
+            "pages": result.pages, "removed": result.removed_summary()}
+
+
+@app.post("/api/clean")
+async def clean_in_one_request(file: UploadFile = File(...)) -> dict:
+    """Stateless variant for serverless hosts: upload in, result out.
+
+    Returns the preview images and the cleaned PDF (base64) in one response,
+    so no job state has to survive between requests.
+    """
+    data, stem = await _read_upload(file)
+    job_dir = ROOT / uuid.uuid4().hex
+    job_dir.mkdir(parents=True, exist_ok=True)
+    src = job_dir / "input.pdf"
+    src.write_bytes(data)
+    loop = asyncio.get_running_loop()
+    try:
+        payload = await loop.run_in_executor(EXECUTOR, _process, src)
+        output = payload.pop("output")
+        payload["pdf"] = base64.b64encode(output.read_bytes()).decode()
+        payload["filename"] = f"{stem} Markgo.pdf"
+        return payload
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+
+
+@app.post("/api/jobs")
+async def create_job(file: UploadFile = File(...)) -> dict:
+    _cleanup()
+    data, stem = await _read_upload(file)
     job_id = uuid.uuid4().hex
     job_dir = ROOT / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -123,7 +178,7 @@ async def create_job(file: UploadFile = File(...)) -> dict:
     with LOCK:
         JOBS[job_id] = {"created": time.time(), "dir": job_dir,
                         "status": "queued", "page": 0, "total": 0,
-                        "name": Path(name).stem}
+                        "name": stem}
     threading.Thread(target=_run, args=(job_id, src), daemon=True).start()
     return {"id": job_id}
 
