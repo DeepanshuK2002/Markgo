@@ -213,11 +213,36 @@
       width: 60%;
       min-width: 0;
       background: #1f1f1f;
-      padding: 18px;
+      padding: 0;
       display: flex;
       flex-direction: column;
       gap: 10px;
-      overflow: hidden;
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: thin;
+      scrollbar-color: #ffffff33 transparent;
+    }
+    body.previewing .done-main::-webkit-scrollbar { width: 8px; }
+    body.previewing .done-main::-webkit-scrollbar-track { background: transparent; }
+    body.previewing .done-main::-webkit-scrollbar-thumb {
+      background: #ffffff26;
+      border-radius: 4px;
+    }
+    body.previewing .done-main::-webkit-scrollbar-thumb:hover { background: #ffffff40; }
+    body.previewing .done-main > .tabs {
+      margin: 16px 18px 0;
+      position: sticky;
+      top: 10px;
+      z-index: 2;
+      align-self: flex-start;
+    }
+    body.previewing .done-main > .stats { margin: 0 18px; }
+    body.previewing .pages {
+      flex: none;
+      min-height: 0;
+      max-height: none;
+      overflow: visible;
+      padding: 4px 16px 22px;
     }
     body.previewing .done-side {
       position: fixed;
@@ -235,7 +260,6 @@
       z-index: 5;
     }
     body.previewing .done-side .button { width: 100%; }
-    body.previewing .pages { flex: 1; min-height: 0; max-height: none; }
     @media (max-width: 700px) {
       body.previewing { overflow: auto; height: auto; }
       body.previewing #step-done { flex-direction: column; }
