@@ -257,6 +257,8 @@
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--keyColor) 25%, transparent);
     }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .api-setup { display: flex; gap: 8px; width: 100%; max-width: 440px; }
+    .api-setup .modal-input { flex: 1; min-width: 0; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
     #step-ready .actions { width: 100%; justify-content: flex-end; }
 
@@ -641,6 +643,10 @@
       <!-- 5. error -->
       <div class="step hidden" id="step-error">
         <p class="error-text" id="error-text"><strong>Something went wrong</strong></p>
+        <div class="api-setup" id="api-setup" hidden>
+          <input class="modal-input" id="api-url" type="url" placeholder="https://your-markgo-api.example.com" spellcheck="false" autocomplete="off">
+          <button class="button primary" id="api-connect" type="button">Connect</button>
+        </div>
         <button class="button" id="retry" type="button">Try again</button>
       </div>
     </section>
@@ -666,7 +672,7 @@
     var API_SAVED = null;
     try { API_SAVED = localStorage.getItem('markgo:api'); } catch (e) {}
     var API_BASE = API_PARAM || API_SAVED || (location.hostname.endsWith('github.io')
-      ? 'https://markgo-api.onrender.com'
+      ? 'https://vol-designed-kim-const.trycloudflare.com'
       : 'http://127.0.0.1:8000');
 
     var MAX_FILES = 10;
@@ -736,7 +742,22 @@
       if (e.dataTransfer.files.length) pick(e.dataTransfer.files);
     });
     $('change').addEventListener('click', function () { $('file-input').click(); });
-    $('retry').addEventListener('click', function () { show('step-pick'); });
+    $('retry').addEventListener('click', function () {
+      $('api-setup').hidden = true;
+      show('step-pick');
+    });
+
+    function showApiSetup() {
+      $('api-setup').hidden = false;
+      $('api-url').value = API_BASE;
+    }
+
+    $('api-connect').addEventListener('click', function () {
+      var value = $('api-url').value.trim().replace(/\/+$/, '');
+      if (!value) return;
+      try { localStorage.setItem('markgo:api', value); } catch (e) {}
+      location.reload();
+    });
     $('again').addEventListener('click', function () {
       document.body.classList.remove('reconstructing');
       if (state.xhr) { try { state.xhr.abort(); } catch (e) {} }
@@ -803,6 +824,7 @@
       };
       xhr.onerror = function () {
         state.xhr = null;
+        showApiSetup();
         fail('Is the Markgo web API running?');
       };
       var body = new FormData();
@@ -849,6 +871,7 @@
           setTimeout(function () { pollOne(jobId, file); }, 500);
         })
         .catch(function () {
+          showApiSetup();
           fail('Could not reach the Markgo web API.');
         });
     }
