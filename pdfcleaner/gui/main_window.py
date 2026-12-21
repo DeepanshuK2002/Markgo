@@ -31,7 +31,8 @@ from ..core.ocr import ocr_available
 from ..core.preview import page_count, render_pages
 from . import theme
 from .widgets import (
-    FileList, PreviewPanel, Push3DButton, _InfoPopup, human_size,
+    FileList, PreviewPanel, Push3DButton, _InfoPopup, _Scrim, _paint_scrim,
+    human_size,
 )
 
 
@@ -147,36 +148,6 @@ class BatchWorker(QThread):
 
         report = processor.run(self.jobs, on_job=on_job, on_progress=on_progress)
         self.finishedReport.emit(report)
-
-
-class _Scrim(QLabel):
-    """Darkened, softly blurred snapshot shown behind a modal popup."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.hide()
-
-
-def _paint_scrim(scrim: _Scrim, window: QWidget) -> None:
-    source = window.grab().toImage()
-    if source.isNull():
-        return
-    small = source.scaled(
-        max(1, source.width() // 10), max(1, source.height() // 10),
-        Qt.AspectRatioMode.IgnoreAspectRatio,
-        Qt.TransformationMode.SmoothTransformation)
-    blurred = small.scaled(
-        source.width(), source.height(),
-        Qt.AspectRatioMode.IgnoreAspectRatio,
-        Qt.TransformationMode.SmoothTransformation)
-    painter = QPainter(blurred)
-    painter.fillRect(blurred.rect(), QColor(0, 0, 0, 80))
-    painter.end()
-    scrim.setPixmap(QPixmap.fromImage(blurred))
-    scrim.resize(window.size())
-    scrim.show()
-    scrim.raise_()
 
 
 class _TitleBar(QWidget):
@@ -905,12 +876,12 @@ class MainWindow(QMainWindow):
         for kind, text, default in (
             ("artifact", "Watermark layers", True),
             ("overlay_image", "Banner images", True),
-            ("logo", "Logos", False),
+            ("logo", "Logos", True),
             ("annotation", "Watermark annotations", True),
             ("stamp", "Full-page stamps", True),
             ("ocg", "Optional-content layers", True),
             ("text", "Repeated text", True),
-            ("header", "Page headers", True),
+            ("header", "Page headers", False),
             ("footer", "Page footers", True),
             ("hyperlink", "Hyperlinks", False),
             ("link_text", "Connected link text", False),

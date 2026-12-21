@@ -361,6 +361,36 @@ def _tinted(pix: QPixmap, color: str) -> QPixmap:
     return out
 
 
+class _Scrim(QLabel):
+    """Darkened, softly blurred snapshot shown behind a modal popup."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+
+def _paint_scrim(scrim: _Scrim, window: QWidget) -> None:
+    source = window.grab().toImage()
+    if source.isNull():
+        return
+    small = source.scaled(
+        max(1, source.width() // 10), max(1, source.height() // 10),
+        Qt.AspectRatioMode.IgnoreAspectRatio,
+        Qt.TransformationMode.SmoothTransformation)
+    blurred = small.scaled(
+        source.width(), source.height(),
+        Qt.AspectRatioMode.IgnoreAspectRatio,
+        Qt.TransformationMode.SmoothTransformation)
+    painter = QPainter(blurred)
+    painter.fillRect(blurred.rect(), QColor(0, 0, 0, 80))
+    painter.end()
+    scrim.setPixmap(QPixmap.fromImage(blurred))
+    scrim.resize(window.size())
+    scrim.show()
+    scrim.raise_()
+
+
 class _RowMenuItem(QWidget):
     """One clickable line of the row overflow menu."""
 
@@ -831,8 +861,14 @@ class FileList(QWidget):
         menu.openDownloadRequested.connect(
             lambda: self.openDownloadRequested.emit(row))
         menu.selectRequested.connect(lambda: self._select_more(row))
-        x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
-        menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
+        menu.adjustSize()
+        window = self.window()
+        scrim = _Scrim(window)
+        _paint_scrim(scrim, window)
+        menu.destroyed.connect(lambda: (scrim.hide(), scrim.deleteLater()))
+        menu.popup(window.mapToGlobal(QPoint(
+            max(0, (window.width() - menu.width()) // 2),
+            max(0, (window.height() - menu.height()) // 2))))
 
     @staticmethod
     def _status_colors(status: str) -> tuple[QColor, QColor]:

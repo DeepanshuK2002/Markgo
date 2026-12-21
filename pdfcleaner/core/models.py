@@ -104,12 +104,12 @@ class CleanOptions:
 
     artifact: bool = True
     overlay_image: bool = True
-    logo: bool = False
+    logo: bool = True
     annotation: bool = True
     stamp: bool = True
     ocg: bool = True
     text: bool = True
-    header: bool = True
+    header: bool = False
     footer: bool = True
     hyperlink: bool = False
     link_text: bool = False

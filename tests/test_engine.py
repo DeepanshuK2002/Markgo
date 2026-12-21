@@ -281,7 +281,7 @@ def test_header_and_footer_are_removed_as_separate_kinds(tmp_path):
     assert "header" in kinds and "footer" in kinds, analysis.findings
 
     out = tmp_path / "bands_clean.pdf"
-    result = clean_pdf(src, out)
+    result = clean_pdf(src, out, CleanOptions(header=True, footer=True))
     assert result.ok
     assert result.removed.get("header", 0) == 5
     assert result.removed.get("footer", 0) == 5
@@ -389,9 +389,9 @@ def test_logo_image_is_optional(tmp_path):
     default_out = tmp_path / "logo_default.pdf"
     result = clean_pdf(src, default_out)
     assert result.ok
-    assert result.removed.get("logo", 0) == 0, "logos are off by default"
+    assert result.removed.get("logo", 0) == 3, "logos are on by default"
 
     out = tmp_path / "logo_clean.pdf"
-    result = clean_pdf(src, out, CleanOptions(logo=True))
+    result = clean_pdf(src, out, CleanOptions(logo=False))
     assert result.ok
-    assert result.removed.get("logo", 0) == 3
+    assert result.removed.get("logo", 0) == 0
