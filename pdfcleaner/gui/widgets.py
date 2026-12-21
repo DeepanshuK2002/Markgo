@@ -477,7 +477,7 @@ class _InfoPopup(QWidget):
 
     renameTo = Signal(str)
 
-    WIDTH = 360
+    WIDTH = 440
 
     def __init__(self, item: dict, parent=None):
         super().__init__(

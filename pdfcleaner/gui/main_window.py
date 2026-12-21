@@ -147,6 +147,36 @@ class BatchWorker(QThread):
         self.finishedReport.emit(report)
 
 
+class _Scrim(QLabel):
+    """Darkened, softly blurred snapshot shown behind a modal popup."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+
+def _paint_scrim(scrim: _Scrim, window: QWidget) -> None:
+    source = window.grab().toImage()
+    if source.isNull():
+        return
+    small = source.scaled(
+        max(1, source.width() // 10), max(1, source.height() // 10),
+        Qt.AspectRatioMode.IgnoreAspectRatio,
+        Qt.TransformationMode.SmoothTransformation)
+    blurred = small.scaled(
+        source.width(), source.height(),
+        Qt.AspectRatioMode.IgnoreAspectRatio,
+        Qt.TransformationMode.SmoothTransformation)
+    painter = QPainter(blurred)
+    painter.fillRect(blurred.rect(), QColor(0, 0, 0, 80))
+    painter.end()
+    scrim.setPixmap(QPixmap.fromImage(blurred))
+    scrim.resize(window.size())
+    scrim.show()
+    scrim.raise_()
+
+
 class _TitleBar(QWidget):
     """Title bar of the frameless window: drag to move, double-click to zoom."""
 
@@ -613,6 +643,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self._settings = QSettings("PDFCleaner", "PDF Cleaner")
+        self._remember = self._settings.value("ui/remember", True, type=bool)
         limit = self._settings.value("ui/import_limit", self.MAX_IMPORT, type=int)
         self.max_import = limit if limit in (5, 10, 20, 50) else self.MAX_IMPORT
         self._dark = True  # resolved from the theme mode in _apply_theme
@@ -1014,6 +1045,13 @@ class MainWindow(QMainWindow):
                 | Qt.WindowType.FramelessWindowHint
                 | Qt.WindowType.NoDropShadowWindowHint)
 
+        self.remember_row = _MenuTickRow("Remember my changes", self)
+        self.remember_row.set_checked(self._remember)
+        self.remember_row.activated.connect(self._toggle_remember)
+        remember_row_action = QWidgetAction(self.settings_menu)
+        remember_row_action.setDefaultWidget(self.remember_row)
+        self.settings_menu.addAction(remember_row_action)
+
         self.sidebar_action = QAction("Show sidebar", self)
         self.sidebar_action.setCheckable(True)
         self.sidebar_action.setChecked(True)
@@ -1075,8 +1113,20 @@ class MainWindow(QMainWindow):
         if not self._settings.value("ui/sidebar", True, type=bool):
             self._set_sidebar_visible(False)
 
+    def _toggle_remember(self) -> None:
+        self._remember = not self._remember
+        self.remember_row.set_checked(self._remember)
+        if self._remember:
+            self._save_ui_state()
+        else:
+            self._settings.remove("ui")
+            self._settings.setValue("ui/remember", False)
+            self._settings.sync()
+
     def _save_ui_state(self) -> None:
         if not hasattr(self, "option_actions"):
+            return
+        if not self._remember:
             return
         s = self._settings
         s.setValue("ui/theme", self._theme_mode)
@@ -1351,8 +1401,14 @@ class MainWindow(QMainWindow):
         if not 0 <= row < len(self._paths):
             return
         path = self._paths[row]
-        name, ok = QInputDialog.getText(
-            self, "Rename file", "New name:", text=path.stem)
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        try:
+            name, ok = QInputDialog.getText(
+                self, "Rename file", "New name:", text=path.stem)
+        finally:
+            scrim.hide()
+            scrim.deleteLater()
         if ok and name.strip():
             self._apply_rename(row, name)
 
@@ -1502,7 +1558,13 @@ class MainWindow(QMainWindow):
             self._show_warning("Could not check for updates.")
 
     def _show_about(self) -> None:
-        _AboutDialog(self).exec()
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        try:
+            _AboutDialog(self).exec()
+        finally:
+            scrim.hide()
+            scrim.deleteLater()
 
     # ------------------------------------------------------------- preview
     def _selection_changed(self) -> None:
