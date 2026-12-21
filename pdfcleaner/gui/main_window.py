@@ -381,8 +381,8 @@ class _PopupCard(QDialog):
         close = QPushButton()
         close.setObjectName("popupClose")
         close.setIcon(QIcon(str(theme.asset_path("assets", "icons", "close.svg"))))
-        close.setIconSize(QSize(10, 10))
-        close.setFixedSize(22, 22)
+        close.setIconSize(QSize(13, 13))
+        close.setFixedSize(24, 24)
         close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.clicked.connect(self.reject)
         head.addWidget(close)
@@ -1283,7 +1283,7 @@ class MainWindow(QMainWindow):
     def _update_divider_button(self) -> None:
         shown = self.sidebar_action.isChecked()
         self.divider_btn.setIcon(
-            self._icon("panel-right.svg" if shown else "panel-right-open.svg"))
+            self._icon("panel-right.svg" if shown else "panel-right-closed.svg"))
 
     def _position_divider_button(self) -> None:
         """Place the toggle in the left section, 5% in from its right edge."""
