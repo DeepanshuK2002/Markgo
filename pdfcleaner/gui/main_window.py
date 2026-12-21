@@ -462,8 +462,8 @@ class _ChromeButton(QToolButton):
     (window controls). The icon never moves, scales or fades.
     """
 
-    SIZE = 32
-    ICON = 20
+    SIZE = 28
+    ICON = 17
 
     def __init__(self, icon_name: str, parent=None, glow_color: str = "#A1A1AA",
                  hover_icon_color: str | None = None):
@@ -703,7 +703,9 @@ class MainWindow(QMainWindow):
         self.file_list.selectionChanged.connect(self._selection_changed)
         self.file_list.removeRequested.connect(self._remove_rows)
         self.file_list.renameRequested.connect(self._rename_row)
+        self.file_list.renameToRequested.connect(self._apply_rename)
         self.file_list.openFolderRequested.connect(self._open_in_folder)
+        self.file_list.openPdfRequested.connect(self._open_pdf)
         self.file_list.openDownloadRequested.connect(self._open_download_folder)
         self.file_list.deleteSelectedRequested.connect(self._remove_selected)
         side_layout.addWidget(self.file_list)
@@ -785,16 +787,16 @@ class MainWindow(QMainWindow):
     def _build_title_bar(self) -> QWidget:
         header = _TitleBar()
         header.setObjectName("titleBar")
-        header.setFixedHeight(40)
+        header.setFixedHeight(34)
         bar = QHBoxLayout(header)
-        bar.setContentsMargins(24, 0, 12, 0)
-        bar.setSpacing(8)
+        bar.setContentsMargins(16, 0, 10, 0)
+        bar.setSpacing(6)
 
         logo = QLabel()
-        logo_pix = self._icon("logo.svg").pixmap(24, 24)
+        logo_pix = self._icon("logo.svg").pixmap(20, 20)
         if not logo_pix.isNull():
             logo.setPixmap(logo_pix)
-        logo.setFixedSize(24, 24)
+        logo.setFixedSize(20, 20)
         bar.addWidget(logo)
 
         app_name = QLabel("Markgo")
@@ -804,7 +806,7 @@ class MainWindow(QMainWindow):
         # separator after the app name: only while a preview file is open
         self._title_sep = QFrame()
         self._title_sep.setObjectName("vsep")
-        self._title_sep.setFixedSize(1, 18)
+        self._title_sep.setFixedSize(1, 14)
         self._title_sep.setVisible(False)
         bar.addSpacing(4)
         bar.addWidget(self._title_sep)
@@ -821,7 +823,7 @@ class MainWindow(QMainWindow):
 
         settings_sep = QFrame()
         settings_sep.setObjectName("vsep")
-        settings_sep.setFixedSize(1, 18)
+        settings_sep.setFixedSize(1, 14)
         bar.addWidget(settings_sep)
         bar.addSpacing(6)
 
@@ -1128,13 +1130,11 @@ class MainWindow(QMainWindow):
             sep.setVisible(bool(self._doc_title))
         if not self._doc_title:
             self.doc_label.setText("")
-            self.doc_label.setToolTip("")
             return
         width = max(self.doc_label.width() - 8, 40)
         metrics = QFontMetrics(self.doc_label.font())
         self.doc_label.setText(
             metrics.elidedText(self._doc_title, Qt.TextElideMode.ElideMiddle, width))
-        self.doc_label.setToolTip(self._doc_title)
 
     def _show_settings_menu(self) -> None:
         """Open the settings menu clamped to the available screen area."""
@@ -1342,14 +1342,24 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(
                 QUrl.fromLocalFile(str(self._paths[row].parent)))
 
+    def _open_pdf(self, row: int) -> None:
+        if 0 <= row < len(self._paths):
+            QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(self._paths[row])))
+
     def _rename_row(self, row: int) -> None:
         if not 0 <= row < len(self._paths):
             return
         path = self._paths[row]
         name, ok = QInputDialog.getText(
             self, "Rename file", "New name:", text=path.stem)
-        if not ok:
+        if ok and name.strip():
+            self._apply_rename(row, name)
+
+    def _apply_rename(self, row: int, name: str) -> None:
+        if not 0 <= row < len(self._paths):
             return
+        path = self._paths[row]
         name = name.strip()
         if not name:
             return

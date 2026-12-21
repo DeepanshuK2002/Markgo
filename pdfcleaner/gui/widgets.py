@@ -6,14 +6,16 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
-    QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal,
+    QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
+    QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter,
-    QPainterPath, QPen, QPixmap,
+    QBrush, QColor, QCursor, QFont, QFontMetrics, QIcon, QLinearGradient,
+    QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractButton, QGridLayout, QLabel, QLineEdit, QMenu, QPushButton,
+    QSizePolicy, QToolTip, QVBoxLayout, QWidget,
 )
 
 from . import theme
@@ -418,7 +420,9 @@ class _RowMenu(QWidget):
 
     removeRequested = Signal()
     renameRequested = Signal()
+    infoRequested = Signal()
     openFolderRequested = Signal()
+    openPdfRequested = Signal()
     openDownloadRequested = Signal()
     selectRequested = Signal()
 
@@ -439,7 +443,9 @@ class _RowMenu(QWidget):
         for text, color, signal, enabled in (
             ("Remove", p["red"], self.removeRequested, True),
             ("Rename", p["primary"], self.renameRequested, True),
+            ("Info", p["primary"], self.infoRequested, True),
             ("Open in folder", p["primary"], self.openFolderRequested, True),
+            ("Open PDF", p["primary"], self.openPdfRequested, True),
             ("Open download folder", p["primary"],
              self.openDownloadRequested, download_enabled),
             ("Deselect" if selected else "Select", p["primary"],
@@ -466,6 +472,121 @@ class _RowMenu(QWidget):
         self.show()
 
 
+class _InfoPopup(QWidget):
+    """File information as a two-column table; the name renames inline."""
+
+    renameTo = Signal(str)
+
+    WIDTH = 360
+
+    def __init__(self, item: dict, parent=None):
+        super().__init__(
+            parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setFixedWidth(self.WIDTH)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        self._grid = QGridLayout()
+        self._grid.setContentsMargins(14, 12, 14, 14)
+        self._grid.setHorizontalSpacing(10)
+        self._grid.setVerticalSpacing(9)
+        self._grid.setColumnStretch(2, 1)
+        outer.addLayout(self._grid)
+
+        rows = [
+            ("Name", str(item.get("name", ""))),
+            ("Pages", str(item.get("pages", "-"))),
+            ("Size", str(item.get("size", "-"))),
+            ("Watermarks", str(item.get("watermarks", "-"))),
+            ("Status", str(item.get("status", "Queued"))),
+        ]
+        if item.get("message"):
+            rows.append(("Message", str(item["message"])))
+        self._renaming = False
+        for row, (key, value) in enumerate(rows):
+            label = QLabel(key)
+            label.setObjectName("infoKey")
+            self._grid.addWidget(label, row, 0, Qt.AlignmentFlag.AlignTop)
+            text = QLabel(value)
+            text.setObjectName("infoValue")
+            text.setWordWrap(True)
+            if key == "Name":
+                self._name_row = row
+                self._value = text
+                self._dots = QPushButton()
+                self._dots.setObjectName("infoDots")
+                self._dots.setIcon(self._dots_icon())
+                self._dots.setIconSize(QSize(12, 12))
+                self._dots.setFixedSize(20, 20)
+                self._dots.setCursor(Qt.CursorShape.PointingHandCursor)
+                self._dots.clicked.connect(self._show_rename_menu)
+                self._grid.addWidget(
+                    self._dots, row, 1, Qt.AlignmentFlag.AlignTop)
+                self._grid.addWidget(text, row, 2)
+            else:
+                self._grid.addWidget(text, row, 1, 1, 2)
+
+    @staticmethod
+    def _dots_icon() -> QIcon:
+        pix = QPixmap(12, 12)
+        pix.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.current_palette()["secondary"]))
+        for dx in (2, 6, 10):
+            painter.drawEllipse(QPoint(dx, 6), 1.2, 1.2)
+        painter.end()
+        return QIcon(pix)
+
+    def _show_rename_menu(self) -> None:
+        menu = QMenu(self)
+        action = menu.addAction("Rename")
+        chosen = menu.exec(
+            self._dots.mapToGlobal(QPoint(0, self._dots.height() + 2)))
+        if chosen is action:
+            self._start_rename()
+
+    def _start_rename(self) -> None:
+        if self._renaming:
+            return
+        self._renaming = True
+        self._editor = QLineEdit(self._value.text())
+        self._editor.setObjectName("infoEditor")
+        self._grid.addWidget(self._editor, self._name_row, 2)
+        self._value.hide()
+        self._dots.hide()
+        self._editor.setFocus()
+        self._editor.selectAll()
+        self._editor.returnPressed.connect(self._finish_rename)
+        self._editor.editingFinished.connect(self._finish_rename)
+
+    def _finish_rename(self) -> None:
+        if not self._renaming:
+            return
+        self._renaming = False
+        name = self._editor.text().strip()
+        if name:
+            self.renameTo.emit(name)
+        self.close()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme.current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(p["border"]), 1))
+        painter.setBrush(QColor(p["elevated"]))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
+        painter.end()
+
+    def popup(self, pos: QPoint) -> None:
+        self.adjustSize()
+        self.move(pos)
+        self.show()
+
+
 class FileList(QWidget):
     """Table of queued PDFs: File / Pages / Status columns over striped rows.
 
@@ -476,7 +597,9 @@ class FileList(QWidget):
     selectionChanged = Signal()
     removeRequested = Signal(list)
     renameRequested = Signal(int)
+    renameToRequested = Signal(int, str)
     openFolderRequested = Signal(int)
+    openPdfRequested = Signal(int)
     openDownloadRequested = Signal(int)
     deleteSelectedRequested = Signal()
     HEADER_H = 36
@@ -497,6 +620,11 @@ class FileList(QWidget):
         self._selection_mode = False
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
+        self._tip_timer = QTimer(self)
+        self._tip_timer.setSingleShot(True)
+        self._tip_timer.setInterval(2500)
+        self._tip_timer.timeout.connect(self._show_tip)
+        self._pending_tip = ""
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.setMinimumHeight(self.HEADER_H + self.MIN_ROWS * self.ROW_H)
 
@@ -694,13 +822,25 @@ class FileList(QWidget):
                         selected=self._selection_mode and row in self._selected)
         menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
         menu.renameRequested.connect(lambda: self.renameRequested.emit(row))
+        menu.infoRequested.connect(lambda: self._show_info(row, pos))
         menu.openFolderRequested.connect(
             lambda: self.openFolderRequested.emit(row))
+        menu.openPdfRequested.connect(
+            lambda: self.openPdfRequested.emit(row))
         menu.openDownloadRequested.connect(
             lambda: self.openDownloadRequested.emit(row))
         menu.selectRequested.connect(lambda: self._select_more(row))
         x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
         menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
+
+    def _show_info(self, row: int, pos: QPoint) -> None:
+        if not 0 <= row < len(self._items):
+            return
+        popup = _InfoPopup(dict(self._items[row]), self)
+        popup.renameTo.connect(
+            lambda name: self.renameToRequested.emit(row, name))
+        x = max(0, min(pos.x(), self.width() - _InfoPopup.WIDTH))
+        popup.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
 
     @staticmethod
     def _status_colors(status: str) -> tuple[QColor, QColor]:
@@ -762,7 +902,7 @@ class FileList(QWidget):
             painter.setFont(_mono_font(11))
             painter.setPen(QColor(p["tertiary"]))
             painter.drawText(
-                QRect(0, top, self.SNO_W - 6, self.ROW_H),
+                QRect(6, top, self.SNO_W - 10, self.ROW_H),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 str(index + 1))
 
@@ -846,7 +986,13 @@ class FileList(QWidget):
     # ------------------------------------------------------------ input
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position().toPoint()
-        self.setToolTip(self._tooltip_at(pos.y()))
+        text = self._tooltip_at(pos.y())
+        if text != self._pending_tip:
+            self._pending_tip = text
+            self._tip_timer.stop()
+            QToolTip.hideText()
+            if text:
+                self._tip_timer.start()  # only after 2.5 s of hovering
         row = self._row_at(pos.y())
         if row != self._hover:
             self._hover = row
@@ -857,7 +1003,14 @@ class FileList(QWidget):
             self._hover_delete = hover_delete
             self.update()
 
+    def _show_tip(self) -> None:
+        if self._pending_tip:
+            QToolTip.showText(QCursor.pos(), self._pending_tip, self)
+
     def leaveEvent(self, event) -> None:  # noqa: N802
+        self._tip_timer.stop()
+        self._pending_tip = ""
+        QToolTip.hideText()
         if self._hover != -1:
             self._hover = -1
             self.update()
@@ -1095,12 +1248,16 @@ class CompareSlider(QWidget):
             y1 = min(rect.bottom(), bottom)
             if y1 <= y0:
                 continue
-            # soft paper shadow
+            # soft paper shadow, theme aware (Apple-style in light mode)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 30))
+            if theme.is_dark():
+                wide, tight = 40, 70
+            else:
+                wide, tight = 20, 35
+            painter.setBrush(QColor(0, 0, 0, wide))
             painter.drawRoundedRect(
                 QRectF(rect).adjusted(-3, 1, 3, 7), 5, 5)
-            painter.setBrush(QColor(0, 0, 0, 55))
+            painter.setBrush(QColor(0, 0, 0, tight))
             painter.drawRoundedRect(
                 QRectF(rect).adjusted(1, 4, -1, 4), 3, 3)
             # Draw one pixel past the page edges and clip back to the page.
@@ -1129,6 +1286,26 @@ class CompareSlider(QWidget):
             painter.drawPixmap(draw_rect, self._after[index])
             painter.restore()
 
+        # Before/After labels sit inside each page, like on the website
+        painter.setFont(_font(10, 600))
+        metrics = painter.fontMetrics()
+        for rect, index in rects:
+            if rect.y() + rect.height() < top or rect.y() > bottom:
+                continue
+            for text, at_left, visible in (("Before", True, show_before),
+                                           ("After", False, show_after)):
+                if not visible:
+                    continue
+                pill_w = metrics.horizontalAdvance(text) + 14
+                pill_h = metrics.height() + 6
+                x = rect.x() + 8 if at_left else rect.right() - pill_w - 7
+                pill = QRect(x, rect.y() + 8, pill_w, pill_h)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(255, 255, 255, 210))
+                painter.drawRoundedRect(pill, pill_h / 2, pill_h / 2)
+                painter.setPen(QColor("#1d1d1f"))
+                painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
+
         # page captions live below each page, never on the document itself
         painter.setFont(_font(11, 500))
         painter.setPen(QColor(theme.current_palette()["tertiary"]))
@@ -1146,10 +1323,6 @@ class CompareSlider(QWidget):
 
         if show_before and show_after:
             self._draw_divider(painter, viewport, split)
-        if show_before:
-            self._draw_chip(painter, "Before", left=True, viewport=viewport)
-        if show_after:
-            self._draw_chip(painter, "After", left=False, viewport=viewport)
         self._draw_scrollbar(painter)
         painter.end()
 
@@ -1161,19 +1334,10 @@ class CompareSlider(QWidget):
         path.addRoundedRect(QRectF(page_rect), 4, 4)
         painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
 
-    def _draw_chip(self, painter: QPainter, text: str, left: bool,
-                   viewport: QRect) -> None:
-        painter.setFont(_font(11, 500))
-        metrics = painter.fontMetrics()
-        width = metrics.horizontalAdvance(text) + 16
-        height = metrics.height() + 8
-        x = viewport.x() + 12 if left else viewport.right() - width - 12
-        rect = QRect(x, viewport.y() + 12, width, height)
-        painter.setPen(QColor(theme.current_palette()["secondary"]))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-
     def _draw_divider(self, painter: QPainter, viewport: QRect, split: int) -> None:
-        painter.setPen(QPen(_color("rgba(255,255,255,0.85)"), 1))
+        line = QColor(theme.current_palette()["key"])
+        line.setAlphaF(0.8)
+        painter.setPen(QPen(line, 1))
         painter.drawLine(split, viewport.y(), split, viewport.bottom())
 
         handle = QRect(split - 16, viewport.center().y() - 24, 32, 48)

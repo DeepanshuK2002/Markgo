@@ -70,11 +70,12 @@ class BatchReport:
         return md, csv_path
 
 
-def output_path_for(src: Path, out_dir: Path) -> Path:
-    """Name the output ``<name> Markgo.pdf`` and never collide with the input."""
-    target = out_dir / f"{src.stem} Markgo{src.suffix}"
+def output_path_for(src: Path, out_dir: Path, stamp: str = "") -> Path:
+    """Name the output ``<name> Markgo[ <stamp>].pdf``, never the input."""
+    suffix = f" {stamp}" if stamp else ""
+    target = out_dir / f"{src.stem} Markgo{suffix}{src.suffix}"
     if target.resolve() == src.resolve():
-        target = out_dir / f"{src.stem} Markgo_cleaned{src.suffix}"
+        target = out_dir / f"{src.stem} Markgo{suffix}_cleaned{src.suffix}"
     return target
 
 
@@ -96,7 +97,11 @@ class BatchProcessor:
     ) -> BatchReport:
         started = time.time()
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        report = BatchReport(out_dir=self.out_dir)
+        bulk = len(jobs) > 1
+        stamp = time.strftime("%Y-%m-%d %H-%M-%S")
+        target_dir = self.out_dir / stamp if bulk else self.out_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        report = BatchReport(out_dir=target_dir)
 
         for job in jobs:
             def notify() -> None:
@@ -117,7 +122,9 @@ class BatchProcessor:
                     notify()
                     continue
 
-                job.output = output_path_for(job.src, self.out_dir)
+                job.output = output_path_for(
+                    job.src, target_dir,
+                    "" if bulk else time.strftime("%Y-%m-%d %H-%M"))
                 job.status = "Processing"
                 notify()
 

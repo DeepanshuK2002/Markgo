@@ -235,12 +235,12 @@ def stylesheet(dark: bool = False) -> str:
     /* ---- title bar ------------------------------------------------------ */
     QWidget#titleBar {{ background: transparent; }}
     QLabel#appName {{
-        font-size: 15px;
+        font-size: 13px;
         font-weight: 600;
     }}
     QLabel#docName {{
         color: {p['secondary']};
-        font-size: {TYPE['body']}px;
+        font-size: {TYPE['callout']}px;
     }}
     QFrame#vsep {{
         background: {p['border']};
@@ -285,6 +285,29 @@ def stylesheet(dark: bool = False) -> str:
     QLabel#aboutTitle {{
         font-size: 20px;
         font-weight: 600;
+    }}
+    QLabel#infoKey {{
+        color: {p['tertiary']};
+        font-size: {TYPE['callout']}px;
+    }}
+    QLabel#infoValue {{
+        color: {p['primary']};
+        font-size: {TYPE['callout']}px;
+    }}
+    QPushButton#infoDots {{
+        background: transparent;
+        border: none;
+        color: {p['secondary']};
+        font-size: 14px;
+        padding: 0;
+    }}
+    QPushButton#infoDots:hover {{ color: {p['primary']}; }}
+    QLineEdit#infoEditor {{
+        background: {p['quinary']};
+        border: 1px solid {p['focus']};
+        border-radius: 5px;
+        padding: 3px 6px;
+        font-size: {TYPE['callout']}px;
     }}
     QLabel#hint {{
         color: {p['tertiary']};
@@ -379,7 +402,7 @@ def stylesheet(dark: bool = False) -> str:
 
     /* ---- overlays -------------------------------------------------------- */
     QLabel#zoomBadge {{
-        background: rgba(17,17,17,0.92);
+        background: {p['elevated']};
         border: 1px solid {p['border']};
         color: {p['secondary']};
         border-radius: 4px;
