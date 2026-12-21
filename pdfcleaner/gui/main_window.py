@@ -17,9 +17,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect,
-    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QProgressBar, QPushButton, QSplitter, QSplitterHandle, QToolButton,
-    QToolTip, QVBoxLayout, QWidget, QWidgetAction,
+    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
+    QMessageBox, QProgressBar, QPushButton, QSplitter, QSplitterHandle,
+    QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from .. import __version__
@@ -40,6 +40,21 @@ def _png_bytes(image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+_REMOVAL_CHOICES = (
+    ("artifact", "Watermark layers", True),
+    ("overlay_image", "Banner images", True),
+    ("logo", "Logos", True),
+    ("annotation", "Watermark annotations", True),
+    ("stamp", "Full-page stamps", True),
+    ("ocg", "Optional-content layers", True),
+    ("text", "Repeated text", True),
+    ("header", "Page headers", False),
+    ("footer", "Page footers", True),
+    ("hyperlink", "Hyperlinks", False),
+    ("link_text", "Connected link text", False),
+)
 
 
 def _system_prefers_dark() -> bool:
@@ -680,7 +695,7 @@ class MainWindow(QMainWindow):
         self._settings = QSettings("PDFCleaner", "PDF Cleaner")
         self._remember = self._settings.value("ui/remember", True, type=bool)
         limit = self._settings.value("ui/import_limit", self.MAX_IMPORT, type=int)
-        self.max_import = limit if limit in (5, 10, 20, 50) else self.MAX_IMPORT
+        self.max_import = limit if 1 <= limit <= 500 else self.MAX_IMPORT
         self._dark = True  # resolved from the theme mode in _apply_theme
         self._theme_mode = self._settings.value("ui/theme", "auto", type=str)
         self._maxed = False
@@ -935,19 +950,7 @@ class MainWindow(QMainWindow):
 
         self.option_actions: dict[str, QAction] = {}
         remove_menu = self.settings_menu.addMenu("Remove artifacts")
-        for kind, text, default in (
-            ("artifact", "Watermark layers", True),
-            ("overlay_image", "Banner images", True),
-            ("logo", "Logos", True),
-            ("annotation", "Watermark annotations", True),
-            ("stamp", "Full-page stamps", True),
-            ("ocg", "Optional-content layers", True),
-            ("text", "Repeated text", True),
-            ("header", "Page headers", False),
-            ("footer", "Page footers", True),
-            ("hyperlink", "Hyperlinks", False),
-            ("link_text", "Connected link text", False),
-        ):
+        for kind, text, default in _REMOVAL_CHOICES:
             action = remove_menu.addAction(text)
             action.setCheckable(True)
             action.setChecked(self._settings.value(
@@ -984,6 +987,11 @@ class MainWindow(QMainWindow):
                 lambda _checked=False, v=value: self._set_import_limit(v))
             limit_group.addAction(action)
             self.limit_actions[value] = action
+        self.custom_limit_action = limit_menu.addAction("Custom…")
+        self.custom_limit_action.setCheckable(True)
+        self.custom_limit_action.triggered.connect(self._custom_import_limit)
+        limit_group.addAction(self.custom_limit_action)
+        self._sync_limit_actions()
 
         page_menu = self.settings_menu.addMenu("Page numbers")
         self.page_number_action = page_menu.addAction("Add page numbers")
@@ -1102,6 +1110,10 @@ class MainWindow(QMainWindow):
         sidebar_row_action.setDefaultWidget(self.sidebar_row)
         self.settings_menu.addAction(sidebar_row_action)
 
+        self.settings_menu.addSeparator()
+        self.reset_action = self.settings_menu.addAction("Reset to defaults")
+        self.reset_action.triggered.connect(self._reset_settings)
+
     # --------------------------------------------------------------- theme
     def _apply_theme(self) -> None:
         self._dark = self._resolve_dark()
@@ -1194,6 +1206,61 @@ class MainWindow(QMainWindow):
     def _set_import_limit(self, value: int) -> None:
         self.max_import = value
         self._settings.setValue("ui/import_limit", value)
+        self._sync_limit_actions()
+
+    def _sync_limit_actions(self) -> None:
+        action = self.limit_actions.get(self.max_import)
+        if action is not None:
+            action.setChecked(True)
+            self.custom_limit_action.setText("Custom…")
+        else:
+            self.custom_limit_action.setText(f"Custom ({self.max_import})")
+            self.custom_limit_action.setChecked(True)
+
+    def _custom_import_limit(self) -> None:
+        value, ok = QInputDialog.getInt(
+            self, "Import limit", "Maximum PDFs per import:",
+            self.max_import, 1, 500)
+        if ok:
+            self._set_import_limit(value)
+        else:
+            self._sync_limit_actions()
+
+    def _reset_settings(self) -> None:
+        answer = QMessageBox.question(
+            self, "Reset settings",
+            "This will reset every setting to its default value.\n"
+            "Your queued files are not touched. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        for kind, _text, default in _REMOVAL_CHOICES:
+            action = self.option_actions[kind]
+            action.blockSignals(True)
+            action.setChecked(default)
+            action.blockSignals(False)
+        self.ocr_action.setChecked(False)
+        self.page_number_action.setChecked(False)
+        self.page_format_actions["ratio"].setChecked(True)
+        self._page_number_position = "bottom-center"
+        self.position_actions["bottom-center"].setChecked(True)
+        self._output_dir = self._default_output_dir()
+        self._user_picked_output = False
+        self._update_output_actions()
+        self._set_import_limit(10)
+        self._set_preview_mode("compare")
+        self.mode_actions["compare"].setChecked(True)
+        self.preview.compare.set_zoom(0.5)
+        self._set_sidebar_visible(True)
+        self._remember = True
+        self.remember_row.set_checked(True)
+        self._set_theme_mode("auto")
+        self.theme_actions["auto"].setChecked(True)
+        self._settings.remove("ui")
+        self._settings.remove("output")
+        self._settings.sync()
+        self._show_warning("Settings restored to defaults.")
 
     def _page_format(self) -> str:
         return ("simple" if self.page_format_actions["simple"].isChecked()
