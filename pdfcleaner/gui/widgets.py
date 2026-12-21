@@ -414,9 +414,10 @@ class _RowMenuItem(QWidget):
 
 
 class _RowMenu(QWidget):
-    """Row overflow popup: Remove (red), Open in folder, Open download folder, Select."""
+    """Row overflow popup: Remove (red), Rename, Open in folder, Open download folder, Select."""
 
     removeRequested = Signal()
+    renameRequested = Signal()
     openFolderRequested = Signal()
     openDownloadRequested = Signal()
     selectRequested = Signal()
@@ -437,6 +438,7 @@ class _RowMenu(QWidget):
         p = theme.current_palette()
         for text, color, signal, enabled in (
             ("Remove", p["red"], self.removeRequested, True),
+            ("Rename", p["primary"], self.renameRequested, True),
             ("Open in folder", p["primary"], self.openFolderRequested, True),
             ("Open download folder", p["primary"],
              self.openDownloadRequested, download_enabled),
@@ -473,6 +475,7 @@ class FileList(QWidget):
 
     selectionChanged = Signal()
     removeRequested = Signal(list)
+    renameRequested = Signal(int)
     openFolderRequested = Signal(int)
     openDownloadRequested = Signal(int)
     deleteSelectedRequested = Signal()
@@ -688,6 +691,7 @@ class FileList(QWidget):
         menu = _RowMenu(self, download_enabled=download_ready,
                         selected=self._selection_mode and row in self._selected)
         menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
+        menu.renameRequested.connect(lambda: self.renameRequested.emit(row))
         menu.openFolderRequested.connect(
             lambda: self.openFolderRequested.emit(row))
         menu.openDownloadRequested.connect(
@@ -1019,8 +1023,17 @@ class CompareSlider(QWidget):
     def _max_scroll(self) -> float:
         return float(max(0, self._content_height() + 2 * self._pad - self.height()))
 
+    def _split_bounds(self) -> tuple[int, int]:
+        """Horizontal range of the page - the divider never leaves it."""
+        rects = self._page_rects()
+        if rects:
+            page = rects[0][0]
+            return (max(self._pad, page.left()),
+                    min(self.width() - self._pad, page.right() + 1))
+        return self._pad, self.width() - self._pad
+
     def _split(self) -> int:
-        left, right = self._pad, self.width() - self._pad
+        left, right = self._split_bounds()
         return int(left + (right - left) * self._pos)
 
     # ------------------------------------------------------------ overlays
@@ -1089,7 +1102,7 @@ class CompareSlider(QWidget):
                 clip = QRect(viewport.x(), y0, viewport.width(), y1 - y0)
                 if show_after:
                     clip.setRight(split)
-                painter.setClipRect(clip)
+                self._clip_to_page(painter, rect, clip)
                 painter.drawPixmap(draw_rect, self._before[index])
                 painter.restore()
             if not show_after or index >= len(self._after):
@@ -1101,7 +1114,7 @@ class CompareSlider(QWidget):
             else:
                 clip = QRect(rect.x(), y0, rect.width(), y1 - y0)
             painter.save()
-            painter.setClipRect(clip)
+            self._clip_to_page(painter, rect, clip)
             painter.drawPixmap(draw_rect, self._after[index])
             painter.restore()
 
@@ -1128,6 +1141,14 @@ class CompareSlider(QWidget):
             self._draw_chip(painter, "After", left=False, viewport=viewport)
         self._draw_scrollbar(painter)
         painter.end()
+
+    @staticmethod
+    def _clip_to_page(painter: QPainter, page_rect: QRect, clip_rect: QRect) -> None:
+        """Clip to ``clip_rect`` and round the page corners."""
+        painter.setClipRect(clip_rect)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(page_rect), 4, 4)
+        painter.setClipPath(path, Qt.ClipOperation.IntersectClip)
 
     def _draw_chip(self, painter: QPainter, text: str, left: bool,
                    viewport: QRect) -> None:
@@ -1218,7 +1239,7 @@ class CompareSlider(QWidget):
         return super().event(ev)
 
     def _set_from_x(self, x: int) -> None:
-        left, right = self._pad, self.width() - self._pad
+        left, right = self._split_bounds()
         if right <= left:
             return
         self._pos = min(1.0, max(0.0, (x - left) / (right - left)))

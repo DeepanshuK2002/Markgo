@@ -547,6 +547,16 @@ def build_page_plan(page, page_index: int, repeated_texts: dict[str, int],
                     f"banner image {name} drawn at the page edge ({iw:.0f}x{ih:.0f} pt)",
                     index=i,
                 ))
+                continue
+            # a small image pinned to the page edge is a running logo
+            logo_like = (iw <= 0.5 * width and ih <= 0.2 * height
+                         and (top >= height - 110 or bottom <= 110))
+            if logo_like and not covers_page:
+                plan.removals.append(PlannedRemoval(
+                    "logo",
+                    f"logo image {name} at the page edge ({iw:.0f}x{ih:.0f} pt)",
+                    index=i,
+                ))
 
     # 4. repeated rotated / large / light text ------------------------------
     for start, end in S.text_block_ranges(instructions):

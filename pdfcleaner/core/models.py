@@ -9,6 +9,7 @@ from typing import Optional
 KIND_LABELS = {
     "artifact": "Tagged watermark layer",
     "overlay_image": "Decorative margin image",
+    "logo": "Header / footer logo",
     "annotation": "Watermark annotation",
     "stamp": "Stamp annotation",
     "ocg": "Optional-content watermark layer",
@@ -22,7 +23,7 @@ KIND_LABELS = {
 }
 
 # Kinds the engine can remove automatically.
-REMOVABLE_KINDS = {"artifact", "overlay_image", "annotation", "stamp", "ocg", "text",
+REMOVABLE_KINDS = {"artifact", "overlay_image", "logo", "annotation", "stamp", "ocg", "text",
                    "header", "footer", "hyperlink", "link_text"}
 
 # Kinds that are only reported (never removed).
@@ -32,6 +33,7 @@ REPORT_ONLY_KINDS = {"background", "copyright"}
 METHOD_LABELS = {
     "artifact": "Strip tagged watermark layer from the content stream",
     "overlay_image": "Drop decorative image draw from the content stream",
+    "logo": "Drop the logo image draw from the content stream",
     "annotation": "Delete watermark annotation",
     "stamp": "Delete stamp annotation covering the page",
     "ocg": "Strip optional-content group from the content stream",
@@ -102,6 +104,7 @@ class CleanOptions:
 
     artifact: bool = True
     overlay_image: bool = True
+    logo: bool = False
     annotation: bool = True
     stamp: bool = True
     ocg: bool = True

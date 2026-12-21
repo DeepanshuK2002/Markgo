@@ -364,3 +364,34 @@ def test_footer_text_and_rule_are_removed(tmp_path):
             assert not page.get_drawings(), "the footer rule must go too"
     finally:
         doc.close()
+
+
+def test_logo_image_is_optional(tmp_path):
+    import io
+
+    from PIL import Image
+
+    src = tmp_path / "logo.pdf"
+    doc = pymupdf.open()
+    buffer = io.BytesIO()
+    Image.new("RGB", (60, 30), (200, 0, 0)).save(buffer, "PNG")
+    png = buffer.getvalue()
+    for i in range(3):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 400), f"Body {i + 1}")
+        page.insert_image(pymupdf.Rect(40, 20, 140, 70), stream=png)
+    doc.save(str(src))
+    doc.close()
+
+    analysis = analyze_pdf(src)
+    assert any(f.kind == "logo" for f in analysis.findings), analysis.findings
+
+    default_out = tmp_path / "logo_default.pdf"
+    result = clean_pdf(src, default_out)
+    assert result.ok
+    assert result.removed.get("logo", 0) == 0, "logos are off by default"
+
+    out = tmp_path / "logo_clean.pdf"
+    result = clean_pdf(src, out, CleanOptions(logo=True))
+    assert result.ok
+    assert result.removed.get("logo", 0) == 3

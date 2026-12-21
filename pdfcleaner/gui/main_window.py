@@ -17,9 +17,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect,
-    QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar,
-    QPushButton, QSplitter, QSplitterHandle, QToolButton, QToolTip,
-    QVBoxLayout, QWidget, QWidgetAction,
+    QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+    QProgressBar, QPushButton, QSplitter, QSplitterHandle, QToolButton,
+    QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from .. import __version__
@@ -698,6 +698,7 @@ class MainWindow(QMainWindow):
         self.file_list.setVisible(False)
         self.file_list.selectionChanged.connect(self._selection_changed)
         self.file_list.removeRequested.connect(self._remove_rows)
+        self.file_list.renameRequested.connect(self._rename_row)
         self.file_list.openFolderRequested.connect(self._open_in_folder)
         self.file_list.openDownloadRequested.connect(self._open_download_folder)
         self.file_list.deleteSelectedRequested.connect(self._remove_selected)
@@ -864,6 +865,7 @@ class MainWindow(QMainWindow):
         for kind, text, default in (
             ("artifact", "Watermark layers", True),
             ("overlay_image", "Banner images", True),
+            ("logo", "Logos", False),
             ("annotation", "Watermark annotations", True),
             ("stamp", "Full-page stamps", True),
             ("ocg", "Optional-content layers", True),
@@ -1335,6 +1337,33 @@ class MainWindow(QMainWindow):
         if 0 <= row < len(self._paths):
             QDesktopServices.openUrl(
                 QUrl.fromLocalFile(str(self._paths[row].parent)))
+
+    def _rename_row(self, row: int) -> None:
+        if not 0 <= row < len(self._paths):
+            return
+        path = self._paths[row]
+        name, ok = QInputDialog.getText(
+            self, "Rename file", "New name:", text=path.stem)
+        if not ok:
+            return
+        name = name.strip()
+        if not name:
+            return
+        if not name.lower().endswith(".pdf"):
+            name += ".pdf"
+        target = path.with_name(name)
+        if target == path:
+            return
+        try:
+            path.rename(target)
+        except OSError as exc:
+            self._show_warning(f"Could not rename: {exc}")
+            return
+        self._analyses.pop(path, None)
+        self._paths[row] = target
+        self.file_list.set_details(row, name=target.name)
+        if row in self._selected_rows():
+            self._refresh_preview()
 
     def _open_download_folder(self, row: int) -> None:
         details = self.file_list.details(row)

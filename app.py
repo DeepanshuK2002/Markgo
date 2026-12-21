@@ -31,7 +31,7 @@ def main() -> int:
     load_fonts()
     app.setWindowIcon(app_icon())
     window = MainWindow()
-    window.show()
+    window.showMaximized()
     return app.exec()
 
 
