@@ -214,7 +214,8 @@ def stylesheet(dark: bool = False) -> str:
     p = palette(dark)
     family = load_fonts()
     mono = mono_family()
-    check_icon = asset_path("assets", "icons", "check.svg").as_posix()
+    check_icon = asset_path(
+        "assets", "icons", "check.svg" if dark else "check_dark.svg").as_posix()
     return f"""
     QWidget {{
         color: {p['primary']};
@@ -331,7 +332,10 @@ def stylesheet(dark: bool = False) -> str:
         font-weight: 500;
         font-size: {TYPE['body']}px;
     }}
-    QPushButton:hover {{ background: {p['hover']}; }}
+    QPushButton:hover {{
+        background: {p['hover']};
+        border-color: {p['tertiary']};
+    }}
     QPushButton:pressed {{ background: {p['active']}; }}
     QPushButton:focus {{ border: 1px solid {p['focus']}; }}
     QPushButton:disabled {{

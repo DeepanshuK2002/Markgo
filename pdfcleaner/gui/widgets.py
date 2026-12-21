@@ -492,7 +492,7 @@ class _InfoPopup(QWidget):
         self._grid.setContentsMargins(14, 12, 14, 14)
         self._grid.setHorizontalSpacing(10)
         self._grid.setVerticalSpacing(9)
-        self._grid.setColumnStretch(2, 1)
+        self._grid.setColumnStretch(1, 1)
         outer.addLayout(self._grid)
 
         rows = [
@@ -523,8 +523,8 @@ class _InfoPopup(QWidget):
                 self._dots.setCursor(Qt.CursorShape.PointingHandCursor)
                 self._dots.clicked.connect(self._show_rename_menu)
                 self._grid.addWidget(
-                    self._dots, row, 1, Qt.AlignmentFlag.AlignTop)
-                self._grid.addWidget(text, row, 2)
+                    self._dots, row, 2, Qt.AlignmentFlag.AlignTop)
+                self._grid.addWidget(text, row, 1)
             else:
                 self._grid.addWidget(text, row, 1, 1, 2)
 
@@ -536,8 +536,8 @@ class _InfoPopup(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(theme.current_palette()["secondary"]))
-        for dx in (2, 6, 10):
-            painter.drawEllipse(QPoint(dx, 6), 1.2, 1.2)
+        for dy in (2, 6, 10):
+            painter.drawEllipse(QPoint(6, dy), 1.2, 1.2)
         painter.end()
         return QIcon(pix)
 
@@ -555,7 +555,7 @@ class _InfoPopup(QWidget):
         self._renaming = True
         self._editor = QLineEdit(self._value.text())
         self._editor.setObjectName("infoEditor")
-        self._grid.addWidget(self._editor, self._name_row, 2)
+        self._grid.addWidget(self._editor, self._name_row, 1)
         self._value.hide()
         self._dots.hide()
         self._editor.setFocus()
@@ -598,6 +598,7 @@ class FileList(QWidget):
     removeRequested = Signal(list)
     renameRequested = Signal(int)
     renameToRequested = Signal(int, str)
+    infoRequested = Signal(int)
     openFolderRequested = Signal(int)
     openPdfRequested = Signal(int)
     openDownloadRequested = Signal(int)
@@ -822,7 +823,7 @@ class FileList(QWidget):
                         selected=self._selection_mode and row in self._selected)
         menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
         menu.renameRequested.connect(lambda: self.renameRequested.emit(row))
-        menu.infoRequested.connect(lambda: self._show_info(row, pos))
+        menu.infoRequested.connect(lambda: self.infoRequested.emit(row))
         menu.openFolderRequested.connect(
             lambda: self.openFolderRequested.emit(row))
         menu.openPdfRequested.connect(
@@ -832,15 +833,6 @@ class FileList(QWidget):
         menu.selectRequested.connect(lambda: self._select_more(row))
         x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
         menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
-
-    def _show_info(self, row: int, pos: QPoint) -> None:
-        if not 0 <= row < len(self._items):
-            return
-        popup = _InfoPopup(dict(self._items[row]), self)
-        popup.renameTo.connect(
-            lambda name: self.renameToRequested.emit(row, name))
-        x = max(0, min(pos.x(), self.width() - _InfoPopup.WIDTH))
-        popup.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
 
     @staticmethod
     def _status_colors(status: str) -> tuple[QColor, QColor]:
@@ -1248,18 +1240,6 @@ class CompareSlider(QWidget):
             y1 = min(rect.bottom(), bottom)
             if y1 <= y0:
                 continue
-            # soft paper shadow, theme aware (Apple-style in light mode)
-            painter.setPen(Qt.PenStyle.NoPen)
-            if theme.is_dark():
-                wide, tight = 40, 70
-            else:
-                wide, tight = 20, 35
-            painter.setBrush(QColor(0, 0, 0, wide))
-            painter.drawRoundedRect(
-                QRectF(rect).adjusted(-3, 1, 3, 7), 5, 5)
-            painter.setBrush(QColor(0, 0, 0, tight))
-            painter.drawRoundedRect(
-                QRectF(rect).adjusted(1, 4, -1, 4), 3, 3)
             # Draw one pixel past the page edges and clip back to the page.
             # The smooth-scaled edge pixels then never blend with the dark
             # background, which used to leave a black hairline around the
@@ -1292,6 +1272,13 @@ class CompareSlider(QWidget):
         for rect, index in rects:
             if rect.y() + rect.height() < top or rect.y() > bottom:
                 continue
+            # a subtle edge stroke instead of a drop shadow
+            edge = (QColor(255, 255, 255, 30) if theme.is_dark()
+                    else QColor(0, 0, 0, 45))
+            painter.setPen(QPen(edge, 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(
+                QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
             for text, at_left, visible in (("Before", True, show_before),
                                            ("After", False, show_after)):
                 if not visible:

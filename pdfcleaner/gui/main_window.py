@@ -31,7 +31,7 @@ from ..core.ocr import ocr_available
 from ..core.preview import page_count, render_pages
 from . import theme
 from .widgets import (
-    FileList, PreviewPanel, Push3DButton, human_size,
+    FileList, PreviewPanel, Push3DButton, _InfoPopup, human_size,
 )
 
 
@@ -735,6 +735,7 @@ class MainWindow(QMainWindow):
         self.file_list.removeRequested.connect(self._remove_rows)
         self.file_list.renameRequested.connect(self._rename_row)
         self.file_list.renameToRequested.connect(self._apply_rename)
+        self.file_list.infoRequested.connect(self._show_info_popup)
         self.file_list.openFolderRequested.connect(self._open_in_folder)
         self.file_list.openPdfRequested.connect(self._open_pdf)
         self.file_list.openDownloadRequested.connect(self._open_download_folder)
@@ -1393,9 +1394,12 @@ class MainWindow(QMainWindow):
                 QUrl.fromLocalFile(str(self._paths[row].parent)))
 
     def _open_pdf(self, row: int) -> None:
-        if 0 <= row < len(self._paths):
-            QDesktopServices.openUrl(
-                QUrl.fromLocalFile(str(self._paths[row])))
+        if not 0 <= row < len(self._paths):
+            return
+        output = str(self.file_list.details(row).get("output") or "")
+        target = (Path(output) if output and Path(output).exists()
+                  else self._paths[row])
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def _rename_row(self, row: int) -> None:
         if not 0 <= row < len(self._paths):
@@ -1434,6 +1438,20 @@ class MainWindow(QMainWindow):
         self.file_list.set_details(row, name=target.name)
         if row in self._selected_rows():
             self._refresh_preview()
+
+    def _show_info_popup(self, row: int) -> None:
+        details = self.file_list.details(row)
+        if not details:
+            return
+        popup = _InfoPopup(details, self)
+        popup.renameTo.connect(lambda name: self._apply_rename(row, name))
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        popup.destroyed.connect(lambda: (scrim.hide(), scrim.deleteLater()))
+        popup.adjustSize()
+        popup.popup(self.mapToGlobal(QPoint(
+            max(0, (self.width() - popup.width()) // 2),
+            max(0, (self.height() - popup.height()) // 2))))
 
     def _open_download_folder(self, row: int) -> None:
         details = self.file_list.details(row)
