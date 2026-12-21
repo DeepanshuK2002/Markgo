@@ -75,14 +75,16 @@ class PreviewWorker(QThread):
     def run(self) -> None:  # noqa: D401 - Qt entry point
         try:
             analysis = analyze_pdf(self.path)
-            before = [_png_bytes(image) for image in render_pages(self.path)]
+            before = [_png_bytes(image)
+                      for image in render_pages(self.path, dpi=144, max_width=1200)]
             after = None
             if analysis.ok:
                 with tempfile.TemporaryDirectory() as tmp:
                     out = Path(tmp) / "preview.pdf"
                     result = clean_pdf(self.path, out, self.options, verify=False)
                     if result.ok:
-                        after = [_png_bytes(image) for image in render_pages(out)]
+                        after = [_png_bytes(image)
+                                 for image in render_pages(out, dpi=144, max_width=1200)]
             self.ready.emit(self.token, "", analysis, before, after)
         except Exception as exc:  # pragma: no cover - defensive
             self.ready.emit(self.token, str(exc), None, None, None)

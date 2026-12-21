@@ -1100,6 +1100,9 @@ class CompareSlider(QWidget):
         self._mode = "compare"
         self._zoom = 0.5
         self._scroll = 0.0
+        self._pan_x = 0.0
+        self._panning = False
+        self._pan_origin = QPointF()
         self._pad = 16
         self._gap = 30
         self._bar_w = 8
@@ -1119,6 +1122,7 @@ class CompareSlider(QWidget):
         self._before = [p for p in (before or []) if p is not None and not p.isNull()]
         self._after = [p for p in (after or []) if p is not None and not p.isNull()]
         self._scroll = 0.0
+        self._pan_x = 0.0
         self._update_overlays()
         self.update()
 
@@ -1133,7 +1137,13 @@ class CompareSlider(QWidget):
     def set_mode(self, mode: str) -> None:
         if mode in ("compare", "before", "after"):
             self._mode = mode
+            self._update_cursor()
             self.update()
+
+    def _update_cursor(self) -> None:
+        self.setCursor(Qt.CursorShape.SplitHCursor
+                       if self._mode == "compare"
+                       else Qt.CursorShape.OpenHandCursor)
 
     def mode(self) -> str:
         return self._mode
@@ -1165,7 +1175,11 @@ class CompareSlider(QWidget):
             scale = avail / max(pix.width(), 1) * self._zoom
             width = max(1, int(pix.width() * scale))
             height = max(1, int(pix.height() * scale))
-            x = max(0, (total_w - width) // 2)
+            base = (total_w - width) // 2
+            if width > total_w:
+                x = max(total_w - width, min(0, base + self._pan_x))
+            else:
+                x = base
             rects.append((QRect(x, y, width, height), index))
             y += height + self._gap
         return rects
@@ -1431,10 +1445,23 @@ class CompareSlider(QWidget):
                 self._scroll_from_bar(y)
             self.update()
             return
+        if self._mode != "compare" or not self._after:
+            self._panning = True
+            self._pan_origin = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
         self._dragging = True
         self._set_from_x(x)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._panning:
+            delta = event.position() - self._pan_origin
+            self._pan_origin = event.position()
+            self._pan_x += delta.x()
+            self._scroll = min(max(self._scroll - delta.y(), 0.0),
+                               self._max_scroll())
+            self.update()
+            return
         x, y = int(event.position().x()), int(event.position().y())
         if self._dragging:
             self._set_from_x(x)
@@ -1445,6 +1472,9 @@ class CompareSlider(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = False
             self._bar_dragging = False
+            if self._panning:
+                self._panning = False
+                self._update_cursor()
             self.update()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
