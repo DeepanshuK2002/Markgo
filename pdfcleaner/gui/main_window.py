@@ -17,8 +17,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect,
-    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
-    QMessageBox, QProgressBar, QPushButton, QSplitter, QSplitterHandle,
+    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+    QProgressBar, QPushButton, QSpinBox, QSplitter, QSplitterHandle,
     QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
 
@@ -438,6 +438,34 @@ class _RenameDialog(_PopupCard):
 
     def value(self) -> str:
         return self.edit.text()
+
+
+class _LimitDialog(_PopupCard):
+    """Import-limit prompt in the app's popup style."""
+
+    def __init__(self, value: int, parent=None):
+        super().__init__("Import limit", parent)
+        self.setFixedWidth(420)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Maximum PDFs per import:"))
+        self.spin = QSpinBox()
+        self.spin.setRange(1, 500)
+        self.spin.setValue(value)
+        row.addWidget(self.spin, 1)
+        self.body().addLayout(row)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton("OK")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(ok)
+        self.body().addLayout(buttons)
+
+    def value(self) -> int:
+        return self.spin.value()
 
 
 class _AboutDialog(_PopupCard):
@@ -1218,13 +1246,17 @@ class MainWindow(QMainWindow):
             self.custom_limit_action.setChecked(True)
 
     def _custom_import_limit(self) -> None:
-        value, ok = QInputDialog.getInt(
-            self, "Import limit", "Maximum PDFs per import:",
-            self.max_import, 1, 500)
-        if ok:
-            self._set_import_limit(value)
-        else:
-            self._sync_limit_actions()
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        try:
+            dialog = _LimitDialog(self.max_import, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                self._sync_limit_actions()
+                return
+            self._set_import_limit(dialog.value())
+        finally:
+            scrim.hide()
+            scrim.deleteLater()
 
     def _reset_settings(self) -> None:
         answer = QMessageBox.question(
