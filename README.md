@@ -2,7 +2,7 @@
 
 <h1 align="center">Markgo</h1>
 
-<p align="center"><strong>Version 0.03</strong> - offline Windows desktop app for removing watermarks and
+<p align="center"><strong>Version 0.04</strong> - offline Windows desktop app for removing watermarks and
 overlays from PDFs you own, with a before/after preview, batch queue and
 optional OCR.</p>
 
