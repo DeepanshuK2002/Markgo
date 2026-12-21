@@ -481,9 +481,10 @@ class FileList(QWidget):
     deleteSelectedRequested = Signal()
     HEADER_H = 36
     ROW_H = 40
-    FILE_RATIO = 0.46
-    PAGES_RATIO = 0.20
+    FILE_RATIO = 0.43
+    PAGES_RATIO = 0.19
     ACTION_W = 52
+    SNO_W = 36
     MIN_ROWS = 4
 
     def __init__(self, parent=None):
@@ -586,8 +587,9 @@ class FileList(QWidget):
     def _columns(self) -> tuple[int, int]:
         """x of the Pages and Status columns (percentage widths)."""
         width = self.width()
-        pages_x = int(width * self.FILE_RATIO)
-        status_x = int(width * (self.FILE_RATIO + self.PAGES_RATIO))
+        body = max(width - self.SNO_W, 1)
+        pages_x = self.SNO_W + int(body * self.FILE_RATIO)
+        status_x = self.SNO_W + int(body * (self.FILE_RATIO + self.PAGES_RATIO))
         return pages_x, status_x
 
     def _row_at(self, y: int) -> int:
@@ -732,7 +734,10 @@ class FileList(QWidget):
         painter.setFont(_font(12, 500))
         painter.setPen(QColor(p["secondary"]))
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-        painter.drawText(QRect(18, 0, pages_x - 30, self.HEADER_H), align, "File")
+        painter.drawText(QRect(0, 0, self.SNO_W - 6, self.HEADER_H), align, "S.No")
+        painter.drawText(QRect(self.SNO_W + 18, 0,
+                               max(pages_x - 12 - self.SNO_W - 18, 10),
+                               self.HEADER_H), align, "File")
         painter.drawText(QRect(pages_x + 8, 0, pages_w - 16, self.HEADER_H),
                          align, "Pages")
         painter.drawText(QRect(status_x + 8, 0, status_w - 16, self.HEADER_H),
@@ -754,7 +759,14 @@ class FileList(QWidget):
                 painter.fillRect(
                     row, QColor(255, 255, 255, 8) if dark else QColor(0, 0, 0, 5))
 
-            gutter = 18
+            painter.setFont(_mono_font(11))
+            painter.setPen(QColor(p["tertiary"]))
+            painter.drawText(
+                QRect(0, top, self.SNO_W - 6, self.ROW_H),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                str(index + 1))
+
+            gutter = self.SNO_W + 18
             if self._selection_mode and index in self._selected:
                 pen = QPen(QColor(p["primary"]), 1.6)
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -763,9 +775,9 @@ class FileList(QWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 cy = top + self.ROW_H // 2
                 tick = QPainterPath()
-                tick.moveTo(4, cy + 1)
-                tick.lineTo(7.5, cy + 4.5)
-                tick.lineTo(13, cy - 4)
+                tick.moveTo(self.SNO_W + 4, cy + 1)
+                tick.lineTo(self.SNO_W + 7.5, cy + 4.5)
+                tick.lineTo(self.SNO_W + 13, cy - 4)
                 painter.drawPath(tick)
 
             name_rect = QRect(gutter, top,
@@ -1054,6 +1066,8 @@ class CompareSlider(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        # the viewer surface fills the whole section, edge to edge
+        painter.fillRect(self.rect(), QColor(theme.current_palette()["panel"]))
         if not self._before:
             painter.setPen(_color("#71717A"))
             painter.setFont(_font(13))
@@ -1071,9 +1085,6 @@ class CompareSlider(QWidget):
 
         painter.save()
         painter.setClipRect(viewport)
-        # a slightly raised viewer surface so the paper and its shadow read
-        # like on the website instead of floating on pure black
-        painter.fillRect(viewport, QColor(theme.current_palette()["panel"]))
         painter.translate(0, self._pad - int(self._scroll))
         top = int(self._scroll) - self._pad
         bottom = top + self.height()
@@ -1187,7 +1198,7 @@ class CompareSlider(QWidget):
 
     # ------------------------------------------------------------ scrollbar
     def _scrollbar_track(self) -> QRect:
-        return QRect(self.width() - self._bar_w - 6, self._pad, self._bar_w,
+        return QRect(self.width() - self._bar_w, self._pad, self._bar_w,
                      self.height() - 2 * self._pad)
 
     def _scrollbar_thumb(self) -> QRect:
@@ -1212,7 +1223,7 @@ class CompareSlider(QWidget):
         grip.setAlphaF(0.45 if self._bar_dragging else 0.25)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(track)
-        painter.drawRoundedRect(self._scrollbar_track().adjusted(2, 0, -2, 0), 2, 2)
+        painter.drawRoundedRect(self._scrollbar_track(), 2, 2)
         painter.setBrush(grip)
         painter.drawRoundedRect(thumb.adjusted(2, 0, -2, 0), 2, 2)
 

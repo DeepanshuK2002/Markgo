@@ -394,20 +394,24 @@ class _AboutDialog(QDialog):
         layout.addWidget(description)
 
         for text, url in (
-            ("Website: deepanshuk2002.github.io/Markgo",
-             "https://deepanshuk2002.github.io/Markgo/"),
             ("GitHub repository", "https://github.com/DeepanshuK2002/Markgo"),
             ("Creator: @DeepanshuK2002", "https://github.com/DeepanshuK2002"),
         ):
             button = QPushButton(text)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.clicked.connect(
                 lambda _checked=False, u=url: QDesktopServices.openUrl(QUrl(u)))
             layout.addWidget(button)
 
-        close_btn = QPushButton("Close")
-        close_btn.clicked.connect(self.accept)
-        layout.addWidget(close_btn)
+        website = QLabel(
+            f'<a style="color:{theme.current_palette()["key"]};" '
+            'href="https://deepanshuk2002.github.io/Markgo/">Website</a>')
+        website.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        website.setOpenExternalLinks(True)
+        website.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        website.setStyleSheet(f"font-size: {theme.TYPE['callout']}px;")
+        layout.addWidget(website)
 
 
 class _SidebarHandle(QSplitterHandle):
