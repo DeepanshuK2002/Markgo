@@ -468,6 +468,29 @@ class _LimitDialog(_PopupCard):
         return self.spin.value()
 
 
+class _ResetDialog(_PopupCard):
+    """Confirmation for restoring every setting to its default."""
+
+    def __init__(self, parent=None):
+        super().__init__("Reset settings", parent)
+        self.setFixedWidth(430)
+        text = QLabel("This will reset every setting to its default value.\n"
+                      "Your queued files are not touched. Continue?")
+        text.setObjectName("hint")
+        text.setWordWrap(True)
+        self.body().addWidget(text)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        reset = QPushButton("Reset")
+        reset.setObjectName("dangerButton")
+        reset.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(reset)
+        self.body().addLayout(buttons)
+
+
 class _AboutDialog(_PopupCard):
     """About popup: app info, repository and creator profile links."""
 
@@ -1259,14 +1282,14 @@ class MainWindow(QMainWindow):
             scrim.deleteLater()
 
     def _reset_settings(self) -> None:
-        answer = QMessageBox.question(
-            self, "Reset settings",
-            "This will reset every setting to its default value.\n"
-            "Your queued files are not touched. Continue?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
-            return
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        try:
+            if _ResetDialog(self).exec() != QDialog.DialogCode.Accepted:
+                return
+        finally:
+            scrim.hide()
+            scrim.deleteLater()
         for kind, _text, default in _REMOVAL_CHOICES:
             action = self.option_actions[kind]
             action.blockSignals(True)

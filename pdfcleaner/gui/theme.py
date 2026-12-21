@@ -300,6 +300,14 @@ def stylesheet(dark: bool = False) -> str:
         background: {p['hover']};
         border-radius: 5px;
     }}
+    QPushButton#dangerButton {{
+        background: {p['red']};
+        color: {p['page']};
+        border: 1px solid {p['red']};
+    }}
+    QPushButton#dangerButton:hover {{
+        border-color: {p['primary']};
+    }}
     QLabel#infoKey {{
         color: {p['tertiary']};
         font-size: {TYPE['callout']}px;
