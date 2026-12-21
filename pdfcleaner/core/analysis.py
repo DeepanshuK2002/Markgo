@@ -255,10 +255,85 @@ def _band_lines(instructions: list, origins: dict[int, tuple[float, float]],
 
     for line in lines:
         line["parts"].sort(key=lambda p: p[0])
+        line["x0"] = line["parts"][0][0]
+        line["x1"] = line["parts"][-1][0] + 40
         line["spans"] = [(s, e) for _x, s, e, _t in line["parts"]]
         line["text"] = S.norm_text(" ".join(t for _x, _s, _e, t in line["parts"]))
         del line["parts"]
     return lines
+
+
+def _extend(box, x: float, y: float):
+    if box is None:
+        return [x, y, x, y]
+    box[0] = min(box[0], x)
+    box[1] = min(box[1], y)
+    box[2] = max(box[2], x)
+    box[3] = max(box[3], y)
+    return box
+
+
+def _rule_ranges(instructions: list, kind: str, y: float, x0: float, x1: float,
+                 height: float) -> list[tuple[int, int]]:
+    """Instruction ranges of thin rules drawn along a header/footer line.
+
+    Underlines and separator rules are not text, so removing the text block
+    leaves the line behind.  Paths painted as a thin horizontal stroke inside
+    the same band, close to the line's baseline and overlapping its width are
+    returned as removable spans.
+    """
+    ctm = S.IDENTITY
+    stack = [S.IDENTITY]
+    start = None
+    box = None
+    ranges: list[tuple[int, int]] = []
+    for i, ins in enumerate(instructions):
+        op = str(ins.operator)
+        if op == "q":
+            stack.append(ctm)
+        elif op == "Q":
+            if len(stack) > 1:
+                ctm = stack.pop()
+        elif op == "cm" and len(ins.operands) == 6:
+            try:
+                ctm = S.mat_mul(tuple(float(v) for v in ins.operands), ctm)
+            except Exception:
+                pass
+        elif op in ("m", "l") and len(ins.operands) >= 2:
+            try:
+                x, yy = float(ins.operands[0]), float(ins.operands[1])
+            except Exception:
+                continue
+            if start is None:
+                start = i
+            box = _extend(box, ctm[0] * x + ctm[2] * yy + ctm[4],
+                          ctm[1] * x + ctm[3] * yy + ctm[5])
+        elif op == "re" and len(ins.operands) >= 4:
+            try:
+                x, yy, w, h = (float(v) for v in ins.operands[:4])
+            except Exception:
+                continue
+            if start is None:
+                start = i
+            for px, py in ((x, yy), (x + w, yy), (x, yy + h), (x + w, yy + h)):
+                box = _extend(box, ctm[0] * px + ctm[2] * py + ctm[4],
+                              ctm[1] * px + ctm[3] * py + ctm[5])
+        elif op in ("S", "s", "f", "F", "f*", "B", "B*", "b", "b*"):
+            if box is not None and start is not None:
+                bx0, by0, bx1, by1 = box
+                in_band = ((by1 <= EDGE_BAND * height + 6) if kind == "footer"
+                           else (by0 >= (1 - EDGE_BAND) * height - 6))
+                near = abs((by0 + by1) / 2 - y) <= 16
+                overlap = bx1 >= x0 - 6 and bx0 <= x1 + 6
+                thin = (by1 - by0) <= 4
+                if in_band and near and overlap and thin and (bx1 - bx0) > 8:
+                    ranges.append((start, i + 1))
+            start = None
+            box = None
+        elif op == "n":
+            start = None
+            box = None
+    return ranges
 
 
 def band_text_candidates(pdf: pikepdf.Pdf,
@@ -407,6 +482,13 @@ def build_page_plan(page, page_index: int, repeated_texts: dict[str, int],
             detail = f"{line['kind']} line {line['text'][:70]!r}"
             for span in line["spans"]:
                 plan.removals.append(PlannedRemoval(line["kind"], detail, span))
+                band_spans.update(range(span[0], span[1]))
+            for span in _rule_ranges(instructions, line["kind"], line["y"],
+                                     line["x0"], line["x1"], height):
+                if span[0] in band_spans:
+                    continue
+                plan.removals.append(PlannedRemoval(
+                    line["kind"], f"rule along the {line['kind']} line", span))
                 band_spans.update(range(span[0], span[1]))
 
     # 1. tagged watermark layers -------------------------------------------

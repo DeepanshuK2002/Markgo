@@ -609,6 +609,8 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self._settings = QSettings("PDFCleaner", "PDF Cleaner")
+        limit = self._settings.value("ui/import_limit", self.MAX_IMPORT, type=int)
+        self.max_import = limit if limit in (5, 10, 20, 50) else self.MAX_IMPORT
         self._dark = True  # resolved from the theme mode in _apply_theme
         self._theme_mode = self._settings.value("ui/theme", "auto", type=str)
         self._maxed = False
@@ -894,6 +896,20 @@ class MainWindow(QMainWindow):
                 "OCRmyPDF is not installed - OCR is optional and stays off")
         self.settings_menu.addSeparator()
 
+        limit_menu = self.settings_menu.addMenu("Import limit")
+        limit_group = QActionGroup(self)
+        limit_group.setExclusive(True)
+        self.limit_actions: dict[int, QAction] = {}
+        for value in (5, 10, 20, 50):
+            label = f"{value} (Recommended)" if value == 10 else str(value)
+            action = limit_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(value == self.max_import)
+            action.triggered.connect(
+                lambda _checked=False, v=value: self._set_import_limit(v))
+            limit_group.addAction(action)
+            self.limit_actions[value] = action
+
         page_menu = self.settings_menu.addMenu("Page numbers")
         self.page_number_action = page_menu.addAction("Add page numbers")
         self.page_number_action.setCheckable(True)
@@ -1081,6 +1097,10 @@ class MainWindow(QMainWindow):
         options.page_number_format = self._page_format()
         return options
 
+    def _set_import_limit(self, value: int) -> None:
+        self.max_import = value
+        self._settings.setValue("ui/import_limit", value)
+
     def _page_format(self) -> str:
         return ("simple" if self.page_format_actions["simple"].isChecked()
                 else "ratio")
@@ -1263,7 +1283,7 @@ class MainWindow(QMainWindow):
         added = 0
         limited = False
         for path in list(paths):
-            if added >= self.MAX_IMPORT:
+            if added >= self.max_import:
                 limited = True
                 break
             path = Path(path).expanduser().resolve()
@@ -1282,7 +1302,7 @@ class MainWindow(QMainWindow):
         if limited:
             QToolTip.showText(
                 self.add_btn.mapToGlobal(self.add_btn.rect().center()),
-                f"You can add up to {self.MAX_IMPORT} PDFs at a time.",
+                f"You can add up to {self.max_import} PDFs at a time.",
                 self.add_btn)
         if added:
             self._hide_warning()

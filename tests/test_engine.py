@@ -337,3 +337,30 @@ def test_page_numbers_are_stamped(cleaned_sample, tmp_path):
         assert f"{total}/{total}" in doc[total - 1].get_text()
     finally:
         doc.close()
+
+
+def test_footer_text_and_rule_are_removed(tmp_path):
+    src = tmp_path / "footer_rule.pdf"
+    doc = pymupdf.open()
+    for i in range(4):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 700), f"Body text page {i + 1}", fontsize=12)
+        page.insert_text((72, 815), "Forum Learning Centre - admissions@forumias.com",
+                         fontsize=8)
+        page.draw_line((72, 818), (400, 818), color=(0, 0, 0), width=0.6)
+    doc.save(str(src))
+    doc.close()
+
+    analysis = analyze_pdf(src)
+    assert any(f.kind == "footer" for f in analysis.findings), analysis.findings
+
+    out = tmp_path / "footer_clean.pdf"
+    result = clean_pdf(src, out)
+    assert result.ok
+    doc = pymupdf.open(str(out))
+    try:
+        for page in doc:
+            assert "Forum Learning Centre" not in page.get_text()
+            assert not page.get_drawings(), "the footer rule must go too"
+    finally:
+        doc.close()

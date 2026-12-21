@@ -1058,6 +1058,9 @@ class CompareSlider(QWidget):
 
         painter.save()
         painter.setClipRect(viewport)
+        # a slightly raised viewer surface so the paper and its shadow read
+        # like on the website instead of floating on pure black
+        painter.fillRect(viewport, QColor(theme.current_palette()["panel"]))
         painter.translate(0, self._pad - int(self._scroll))
         top = int(self._scroll) - self._pad
         bottom = top + self.height()
@@ -1068,6 +1071,14 @@ class CompareSlider(QWidget):
             y1 = min(rect.bottom(), bottom)
             if y1 <= y0:
                 continue
+            # soft paper shadow
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 30))
+            painter.drawRoundedRect(
+                QRectF(rect).adjusted(-3, 1, 3, 7), 5, 5)
+            painter.setBrush(QColor(0, 0, 0, 55))
+            painter.drawRoundedRect(
+                QRectF(rect).adjusted(1, 4, -1, 4), 3, 3)
             # Draw one pixel past the page edges and clip back to the page.
             # The smooth-scaled edge pixels then never blend with the dark
             # background, which used to leave a black hairline around the
