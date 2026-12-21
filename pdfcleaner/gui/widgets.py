@@ -1375,7 +1375,12 @@ class CompareSlider(QWidget):
         line = QColor(theme.current_palette()["key"])
         line.setAlphaF(0.8)
         painter.setPen(QPen(line, 1))
-        painter.drawLine(split, viewport.y(), split, viewport.bottom())
+        offset = self._pad - int(self._scroll)
+        for rect, _index in self._page_rects():
+            top = max(rect.top() + offset, viewport.top())
+            bottom = min(rect.bottom() + offset, viewport.bottom())
+            if bottom > top:
+                painter.drawLine(split, top, split, bottom)
 
         handle = QRect(split - 16, viewport.center().y() - 24, 32, 48)
         painter.setPen(QPen(_color("rgba(255,255,255,0.20)"), 1))

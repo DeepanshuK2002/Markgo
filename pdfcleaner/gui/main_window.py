@@ -17,7 +17,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect,
-    QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QProgressBar, QPushButton, QSplitter, QSplitterHandle, QToolButton,
     QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
@@ -357,6 +357,36 @@ class _MarqueeText(QWidget):
                 self._text, Qt.TextElideMode.ElideRight, rect.width())
             painter.drawText(rect, flags, elided)
         painter.end()
+
+
+class _RenameDialog(QDialog):
+    """Wide rename prompt matching the app's dialogs."""
+
+    def __init__(self, name: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Rename file")
+        self.setModal(True)
+        self.setMinimumWidth(520)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+        layout.addWidget(QLabel("New name:"))
+        self.edit = QLineEdit(name)
+        layout.addWidget(self.edit)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton("OK")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(ok)
+        layout.addLayout(buttons)
+        self.edit.selectAll()
+
+    def value(self) -> str:
+        return self.edit.text()
 
 
 class _AboutDialog(QDialog):
@@ -1381,12 +1411,14 @@ class MainWindow(QMainWindow):
         scrim = _Scrim(self)
         _paint_scrim(scrim, self)
         try:
-            name, ok = QInputDialog.getText(
-                self, "Rename file", "New name:", text=path.stem)
+            dialog = _RenameDialog(path.stem, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            name = dialog.value()
         finally:
             scrim.hide()
             scrim.deleteLater()
-        if ok and name.strip():
+        if name.strip():
             self._apply_rename(row, name)
 
     def _apply_rename(self, row: int, name: str) -> None:
