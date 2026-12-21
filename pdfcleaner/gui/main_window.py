@@ -1773,6 +1773,10 @@ class MainWindow(QMainWindow):
             except Exception:
                 msg = None
             if msg is not None and msg.message == 0x0084:  # WM_NCHITTEST
+                if self.isMaximized() or self._maxed:
+                    # No resize borders while maximized - the screen edges stay
+                    # available to the shell (auto-hidden taskbar reveal).
+                    return True, 1  # HTCLIENT
                 pos = self.mapFromGlobal(QCursor.pos())
                 x, y = pos.x(), pos.y()
                 w, h = self.width(), self.height()

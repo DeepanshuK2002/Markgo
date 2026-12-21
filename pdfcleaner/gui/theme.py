@@ -404,7 +404,7 @@ def stylesheet(dark: bool = False) -> str:
     }}
     QMenu::separator {{
         height: 1px;
-        background: {p['separator']};
+        background: {p['active']};
         margin: 4px 8px;
     }}
 
