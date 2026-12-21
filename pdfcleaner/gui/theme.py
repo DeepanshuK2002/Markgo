@@ -287,6 +287,19 @@ def stylesheet(dark: bool = False) -> str:
         font-size: 20px;
         font-weight: 600;
     }}
+    QLabel#popupTitle {{
+        font-size: {TYPE['body']}px;
+        font-weight: 600;
+    }}
+    QPushButton#popupClose {{
+        background: transparent;
+        border: none;
+        padding: 0;
+    }}
+    QPushButton#popupClose:hover {{
+        background: {p['hover']};
+        border-radius: 5px;
+    }}
     QLabel#infoKey {{
         color: {p['tertiary']};
         font-size: {TYPE['callout']}px;

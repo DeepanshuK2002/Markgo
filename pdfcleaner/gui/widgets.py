@@ -14,8 +14,8 @@ from PySide6.QtGui import (
     QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QGridLayout, QLabel, QLineEdit, QMenu, QPushButton,
-    QSizePolicy, QToolTip, QVBoxLayout, QWidget,
+    QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
+    QPushButton, QSizePolicy, QToolTip, QVBoxLayout, QWidget,
 )
 
 from . import theme
@@ -517,9 +517,26 @@ class _InfoPopup(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setFixedWidth(self.WIDTH)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setContentsMargins(12, 8, 8, 12)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(4, 2, 2, 0)
+        title = QLabel("Info")
+        title.setObjectName("popupTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        close = QPushButton()
+        close.setObjectName("popupClose")
+        close.setIcon(QIcon(str(theme.asset_path("assets", "icons", "close.svg"))))
+        close.setIconSize(QSize(10, 10))
+        close.setFixedSize(22, 22)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.clicked.connect(self.close)
+        head.addWidget(close)
+        outer.addLayout(head)
+
         self._grid = QGridLayout()
-        self._grid.setContentsMargins(14, 12, 14, 14)
+        self._grid.setContentsMargins(4, 6, 6, 2)
         self._grid.setHorizontalSpacing(10)
         self._grid.setVerticalSpacing(9)
         self._grid.setColumnStretch(1, 1)
@@ -861,14 +878,8 @@ class FileList(QWidget):
         menu.openDownloadRequested.connect(
             lambda: self.openDownloadRequested.emit(row))
         menu.selectRequested.connect(lambda: self._select_more(row))
-        menu.adjustSize()
-        window = self.window()
-        scrim = _Scrim(window)
-        _paint_scrim(scrim, window)
-        menu.destroyed.connect(lambda: (scrim.hide(), scrim.deleteLater()))
-        menu.popup(window.mapToGlobal(QPoint(
-            max(0, (window.width() - menu.width()) // 2),
-            max(0, (window.height() - menu.height()) // 2))))
+        x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
+        menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
 
     @staticmethod
     def _status_colors(status: str) -> tuple[QColor, QColor]:

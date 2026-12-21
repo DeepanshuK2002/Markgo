@@ -359,20 +359,56 @@ class _MarqueeText(QWidget):
         painter.end()
 
 
-class _RenameDialog(QDialog):
-    """Wide rename prompt matching the app's dialogs."""
+class _PopupCard(QDialog):
+    """Frameless rounded card with a title row and a close cross."""
+
+    def __init__(self, title: str, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(
+            Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setModal(True)
+        self._body = QVBoxLayout(self)
+        self._body.setContentsMargins(18, 12, 18, 16)
+        self._body.setSpacing(10)
+
+        head = QHBoxLayout()
+        heading = QLabel(title)
+        heading.setObjectName("popupTitle")
+        head.addWidget(heading)
+        head.addStretch(1)
+        close = QPushButton()
+        close.setObjectName("popupClose")
+        close.setIcon(QIcon(str(theme.asset_path("assets", "icons", "close.svg"))))
+        close.setIconSize(QSize(10, 10))
+        close.setFixedSize(22, 22)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.clicked.connect(self.reject)
+        head.addWidget(close)
+        self._body.addLayout(head)
+
+    def body(self) -> QVBoxLayout:
+        return self._body
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme.current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(p["border"]), 1))
+        painter.setBrush(QColor(p["elevated"]))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 10, 10)
+        painter.end()
+
+
+class _RenameDialog(_PopupCard):
+    """Compact rename prompt in the info popup's style."""
 
     def __init__(self, name: str, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Rename file")
-        self.setModal(True)
-        self.setMinimumWidth(520)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 16)
-        layout.setSpacing(10)
-        layout.addWidget(QLabel("New name:"))
+        super().__init__("Rename", parent)
+        self.setFixedWidth(380)
         self.edit = QLineEdit(name)
-        layout.addWidget(self.edit)
+        self.body().addWidget(self.edit)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         cancel = QPushButton("Cancel")
@@ -382,24 +418,20 @@ class _RenameDialog(QDialog):
         ok.clicked.connect(self.accept)
         buttons.addWidget(cancel)
         buttons.addWidget(ok)
-        layout.addLayout(buttons)
+        self.body().addLayout(buttons)
         self.edit.selectAll()
 
     def value(self) -> str:
         return self.edit.text()
 
 
-class _AboutDialog(QDialog):
+class _AboutDialog(_PopupCard):
     """About popup: app info, repository and creator profile links."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("About Markgo")
-        self.setModal(True)
-        self.setMinimumWidth(340)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 20)
-        layout.setSpacing(10)
+        super().__init__("About", parent)
+        self.setFixedWidth(340)
+        layout = self.body()
 
         logo = QLabel()
         logo_pix = QIcon(str(theme.asset_path(
