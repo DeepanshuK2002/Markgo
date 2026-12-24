@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QProgressBar, QPushButton, QSpinBox, QSplitter, QSplitterHandle,
+    QProgressBar, QPushButton, QScrollArea, QSpinBox, QSplitter, QSplitterHandle,
     QToolButton, QToolTip, QVBoxLayout, QWidget, QWidgetAction,
 )
 
@@ -33,7 +33,7 @@ from ..core.preview import page_count, render_pages
 from . import theme
 from .widgets import (
     FileList, PreviewPanel, Push3DButton, _InfoPopup, _Scrim, _paint_scrim,
-    MergeDropZone, MergeRowList, MergeOutputRow, human_size,
+    MergeDropZone, MergeGrid, MergeOutputRow, human_size,
 )
 
 
@@ -789,6 +789,7 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         central.setObjectName("pageRoot")
+        central.setProperty("maxed", False)
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -809,21 +810,22 @@ class MainWindow(QMainWindow):
 
         side = QWidget()
         side.setObjectName("sidePanel")
+        side.setProperty("maxed", False)
+        self._side_panel = side
         side.setMinimumWidth(340)
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(24, 20, 24, 20)
         side_layout.setSpacing(16)
 
-        # merge-mode widgets: output row on the right (the drop header is
-        # hidden in merge mode) and the merge left pane widgets below
+        # merge-mode widgets: the dashed add row sits above the output
+        # name; the merge left pane widgets live below
         self.merge_drop_zone = MergeDropZone()
         self.merge_drop_zone.pathsDropped.connect(self._merge_paths_dropped)
-        self.merge_rows = MergeRowList()
-        self.merge_rows.orderChanged.connect(self._merge_order_changed)
+        self.merge_grid = MergeGrid()
+        self.merge_grid.orderChanged.connect(self._merge_order_changed)
         self.merge_out_row = MergeOutputRow()
         self.merge_out_row.folderRequested.connect(self._merge_choose_output_folder)
         self._merge_dir = self._default_merge_dir()
-        side_layout.addWidget(self.merge_out_row)
         self.merge_out_row.hide()
 
         drop_header = _DropHeader()
@@ -846,6 +848,8 @@ class MainWindow(QMainWindow):
         self.add_btn.clicked.connect(self._choose_files)
         drop_head.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         side_layout.addWidget(drop_header)
+        # merge view: the dashed Add PDFs row sits above the output name
+        side_layout.addWidget(self.merge_out_row)
 
         self.file_list = FileList()
         self.file_list.setVisible(False)
@@ -899,8 +903,8 @@ class MainWindow(QMainWindow):
         self._splitter.setSizes([860, 440])
         content_layout.addWidget(self._splitter, 1)
 
-        # merge left pane: dashed border (5% inset), instruction text,
-        # centred small Add-PDFs button, then the reorderable rows
+        # merge left pane: dashed border (5% inset), centred hint + button,
+        # then the reorderable rows. No table-like structure.
         self.merge_left = QWidget()
         self.merge_left.setObjectName("mergeLeft")
         left_layout = QVBoxLayout(self.merge_left)
@@ -913,11 +917,19 @@ class MainWindow(QMainWindow):
         inner.setContentsMargins(40, 36, 40, 36)
         inner.setSpacing(12)
 
-        drop_hint = QLabel("Drop more than one PDF file here, or select PDFs")
-        drop_hint.setObjectName("mergeDropHint")
-        drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        drop_hint.setWordWrap(True)
-        inner.addWidget(drop_hint)
+        # drop text + Add PDFs button centred both horizontally and
+        # vertically inside the dashed border; clicking the empty section
+        # opens the file picker, and card rows replace them once files
+        # are added
+        inner.addStretch(1)
+
+        self.merge_drop_hint = QLabel("Drop your file here to merge")
+        self.merge_drop_hint.setObjectName("mergeDropHint")
+        self.merge_drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.merge_drop_hint.setWordWrap(True)
+        self.merge_drop_hint.setStyleSheet(
+            "color: color-mix(in srgb, var(--systemTertiary) 60%, transparent);")
+        inner.addWidget(self.merge_drop_hint)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
@@ -928,8 +940,21 @@ class MainWindow(QMainWindow):
         btn_row.addStretch(1)
         inner.addLayout(btn_row)
 
-        inner.addSpacing(8)
-        inner.addWidget(self.merge_rows, 1)
+        # clicking anywhere in the empty drop section opens the picker
+        self.merge_drop_zone.clicked.connect(self._on_merge_zone_clicked)
+
+        self.merge_scroll = QScrollArea()
+        self.merge_scroll.setObjectName("mergeScroll")
+        self.merge_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.merge_scroll.setWidgetResizable(True)
+        self.merge_scroll.setWidget(self.merge_grid)
+        # two rows of preview cards visible, the rest scrolls
+        self.merge_scroll.setMaximumHeight(520)
+        self.merge_scroll.hide()
+        inner.addSpacing(4)
+        inner.addWidget(self.merge_scroll, 0)
+
+        inner.addStretch(1)
         left_layout.addWidget(self.merge_drop_zone, 1)
 
         # ---- settings menu (gear) ---------------------------------------
@@ -1621,16 +1646,31 @@ class MainWindow(QMainWindow):
             except Exception:
                 pages = None
             size = human_size(path.stat().st_size) if path.exists() else "-"
-            self.merge_rows.add(path, str(pages or "-"), size)
+            self.merge_grid.add(path, str(pages or "-"), size)
             self._merge_paths.append(path)
             added += 1
         if limited:
             QToolTip.showText(
-                self.merge_add_btn.mapToGlobal(self.merge_add_btn.rect().center()),
+                self.merge_drop_zone.mapToGlobal(
+                    self.merge_drop_zone.rect().center()),
                 f"You can add up to {self.max_import} PDFs at a time.",
-                self.merge_add_btn)
+                self.merge_drop_zone)
         if added:
             self._sync_merge_output_name()
+            self._sync_merge_scroll()
+
+    def _sync_merge_scroll(self) -> None:
+        has_rows = self.merge_grid.count() > 0
+        self.merge_scroll.setVisible(has_rows)
+        # empty state: drop text + big centred button; with files only the
+        # cards remain (add via the right-bar button or drag and drop)
+        self.merge_drop_hint.setVisible(not has_rows)
+        self.merge_add_btn.setVisible(not has_rows)
+
+    def _on_merge_zone_clicked(self) -> None:
+        # the file picker opens only while the merge queue is empty
+        if self.merge_grid.count() == 0:
+            self._choose_merge_files()
 
     def _remove_selected(self) -> None:
         self._remove_rows(self._selected_rows())
@@ -1645,8 +1685,6 @@ class MainWindow(QMainWindow):
         self.file_list.remove_rows(rows)
         self._reset_clean_button()
         self._update_table_visibility()
-        if self._merge_mode:
-            self._sync_merge_rows()
         if not self._paths:
             self._preview_token += 1
             self.preview.clear("Add a PDF to preview it.")
@@ -1921,53 +1959,67 @@ class MainWindow(QMainWindow):
             return
         self._merge_mode = True
         self.merge_btn.set_icon_name("eraser.svg")
-        # swap the left pane: the merge drop zone + row list replace the
-        # preview surface
+        # swap the left pane: the merge drop zone + card grid replace the
+        # preview surface; re-apply the sizes so the right sidebar keeps
+        # exactly the width it has on the watermark page
+        sizes = self._splitter.sizes()
         self._splitter.replaceWidget(0, self.merge_left)
+        if len(sizes) >= 2:
+            self._splitter.setSizes(sizes[:2])
         self.merge_left.show()
         self.preview.hide()
-        # the right sidebar: drop header out, output row in
-        self.drop_header.hide()
+        # the right sidebar: dashed add row above the output name
+        self.drop_header.show()
+        self.file_list.hide()
+        self._hide_warning()
         self.merge_out_row.show()
         # the bottom action becomes "Merge PDFs"
         self.clean_btn.setText("Merge PDFs")
         # the left divider becomes the preview icon
         self._update_divider_button()
-        self._refresh_merge_rows()
+        self._refresh_merge_grid()
 
     def _exit_merge_mode(self) -> None:
         if not self._merge_mode:
             return
         self._merge_mode = False
         self.merge_btn.set_icon_name("merge.svg")
+        # same width preservation as on the way in
+        sizes = self._splitter.sizes()
         self._splitter.replaceWidget(0, self.preview)
+        if len(sizes) >= 2:
+            self._splitter.setSizes(sizes[:2])
         self.preview.show()
         self.merge_left.hide()
         self.drop_header.show()
         self.merge_out_row.hide()
+        self._hide_warning()
+        self._update_table_visibility()
         self._reset_clean_button()
         self._update_divider_button()
         # restore watermark preview for the current watermark selection
         self._refresh_preview()
 
-    def _refresh_merge_rows(self) -> None:
-        """Rebuild the merge row list from the merge-only queue."""
-        self.merge_rows.clear()
+    def _refresh_merge_grid(self) -> None:
+        """Rebuild the merge card grid from the merge-only queue."""
+        self.merge_grid.clear()
         for path in self._merge_paths:
             try:
                 pages = page_count(path)
             except Exception:
                 pages = None
             size = human_size(path.stat().st_size) if path.exists() else "-"
-            self.merge_rows.add(path, str(pages or "-"), size)
+            self.merge_grid.add(path, str(pages or "-"), size)
         self._sync_merge_output_name()
+        self._sync_merge_scroll()
 
     def _merge_order_changed(self, order: list[int]) -> None:
-        paths = [self.merge_rows.path_at(i) for i in order]
+        paths = [self.merge_grid.path_at(i) for i in order]
         paths = [p for p in paths if p is not None]
         # merge order is independent; never touch the watermark queue
         self._merge_paths = paths
         self._sync_merge_output_name()
+        self._sync_merge_scroll()
 
     def _merge_paths_dropped(self, paths: list[Path]) -> None:
         self._add_merge_paths(paths)
@@ -1997,8 +2049,8 @@ class MainWindow(QMainWindow):
 
     def _merge_clicked(self) -> None:
         paths = list(self._merge_paths)
-        if not paths:
-            self._show_warning("Add at least one PDF first.")
+        if len(paths) < 2:
+            self._show_warning("Add at least two PDFs to merge.")
             return
         target = self._merged_output_path()
         try:
@@ -2111,6 +2163,25 @@ class MainWindow(QMainWindow):
             self.file_list.select_many(done_rows)
 
     # ------------------------------------------------------ frameless chrome
+    def _set_frame_rounded(self, maxed: bool) -> None:
+        """Round the main frame only while windowed; square it when maximized."""
+        for widget in (self.centralWidget(),
+                       getattr(self, "_side_panel", None)):
+            if widget is None:
+                continue
+            if bool(widget.property("maxed")) == bool(maxed):
+                continue
+            widget.setProperty("maxed", bool(maxed))
+            style = widget.style()
+            if style is not None:
+                style.unpolish(widget)
+                style.polish(widget)
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._set_frame_rounded(self._maxed or self.isMaximized())
+
     def _toggle_maximized(self) -> None:
         if self._maxed:
             if self._restore_geo is not None:
@@ -2121,6 +2192,7 @@ class MainWindow(QMainWindow):
             screen = self.screen() or QApplication.primaryScreen()
             self.setGeometry(screen.availableGeometry())
             self._maxed = True
+        self._set_frame_rounded(self._maxed)
         self._max_btn.set_icon_name(
             "maximize.svg" if not self._maxed else "restore.svg")
 

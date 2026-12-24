@@ -6,16 +6,17 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
-    QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
-    QVariantAnimation, Signal,
+    QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRectF, QRunnable,
+    QSize, Qt, QTimer, QThreadPool, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QCursor, QFont, QFontMetrics, QIcon, QLinearGradient,
-    QPainter, QPainterPath, QPen, QPixmap,
+    QBrush, QColor, QCursor, QDrag, QFont, QFontMetrics, QIcon,
+    QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
-    QPushButton, QSizePolicy, QToolTip, QVBoxLayout, QWidget,
+    QAbstractButton, QFrame, QGraphicsOpacityEffect, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy,
+    QToolTip, QVBoxLayout, QWidget,
 )
 
 from . import theme
@@ -1583,11 +1584,16 @@ class PreviewPanel(QWidget):
 
 
 # --------------------------------------------------------------------------
-# Merge UI: dashed drop zone and a reorderable row list
+# Merge UI: dashed drop zone and a reorderable card grid
 # --------------------------------------------------------------------------
 
-def first_page_thumb(path, width: int = 44, height: int = 44) -> Optional[QPixmap]:
-    """Render the first page of ``path`` as a small thumbnail."""
+def render_thumb_png(path, target_w: int = 252,
+                     target_h: int = 352) -> Optional[bytes]:
+    """Render the first page of ``path`` to PNG bytes.
+
+    Worker-thread safe: only pymupdf is touched here; the bytes become a
+    QPixmap later on the GUI thread.
+    """
     try:
         import pymupdf
     except ImportError:
@@ -1597,28 +1603,44 @@ def first_page_thumb(path, width: int = 44, height: int = 44) -> Optional[QPixma
         try:
             if doc.page_count == 0:
                 return None
-            pix = doc[0].get_pixmap(dpi=36)
-            pm = QPixmap()
-            if not pm.loadFromData(pix.tobytes("png")):
+            page = doc[0]
+            rect = page.rect
+            if rect.width <= 0 or rect.height <= 0:
                 return None
+            zoom = min(target_w / rect.width, target_h / rect.height)
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom),
+                                  alpha=False)
+            return pix.tobytes("png")
         finally:
             doc.close()
-        return pm.scaled(
-            width, height,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation)
     except Exception:
         return None
+
+
+def first_page_thumb(path, width: int = 96, height: int = 96) -> Optional[QPixmap]:
+    """Render the first page of ``path`` as a small preview thumbnail."""
+    data = render_thumb_png(path, target_w=width * 2, target_h=height * 2)
+    if not data:
+        return None
+    pm = QPixmap()
+    if not pm.loadFromData(data):
+        return None
+    return pm.scaled(
+        width, height,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation)
 
 
 class MergeDropZone(QWidget):
     """Big dashed rounded drop zone for adding PDFs to the merge.
 
-    Paints a dashed border inset by 5% of the widget on every side, so the
-    whole merge pane reads as a drop target without a filled background.
+    Paints a dashed border inset by 5% of the widget on every side. While
+    files are dragged over it, the border turns the accent colour and a
+    subtle accent glow fades in (matching the website's drop zone).
     """
 
     pathsDropped = Signal(list)
+    clicked = Signal()
 
     RADIUS = 14
 
@@ -1626,14 +1648,51 @@ class MergeDropZone(QWidget):
         super().__init__(parent)
         self.setObjectName("mergeDropZone")
         self.setAcceptDrops(True)
+        self._glow = 0.0
+        self._press_pos: Optional[QPoint] = None
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(theme.MOTION["duration"])
+        self._anim.setEasingCurve(theme.MOTION["easing"])
+        self._anim.valueChanged.connect(self._set_glow)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        pos = event.position().toPoint()
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self._press_pos is not None
+                and (pos - self._press_pos).manhattanLength() < 6
+                and self.rect().contains(pos)):
+            self.clicked.emit()
+        self._press_pos = None
+        super().mouseReleaseEvent(event)
+
+    def _set_glow(self, value) -> None:
+        self._glow = float(value)
+        self.update()
+
+    def _animate(self, target: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._glow)
+        self._anim.setEndValue(target)
+        self._anim.start()
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt naming
         if event.mimeData() is not None and event.mimeData().hasUrls():
             event.acceptProposedAction()
+            self._animate(1.0)
         else:
             event.ignore()
 
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._animate(0.0)
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._animate(0.0)
         urls = [url for url in event.mimeData().urls() if url.isLocalFile()]
         paths = [Path(url.toLocalFile()) for url in urls]
         if paths:
@@ -1649,9 +1708,27 @@ class MergeDropZone(QWidget):
         inset_y = max(12, int(r.height() * 0.05))
         frame = QRectF(r).adjusted(inset_x, inset_y, -inset_x, -inset_y)
 
-        color = QColor(theme.current_palette()["secondary"])
-        color.setAlphaF(0.45)
-        pen = QPen(color, 1.2)
+        glow = self._glow
+        if glow > 0.01:
+            # soft accent halo + 6% tinted background like the website
+            painter.setPen(Qt.PenStyle.NoPen)
+            for grow, alpha in ((6.0, 0.03), (3.0, 0.05), (0.0, 0.06)):
+                halo = QColor(235, 91, 0)
+                halo.setAlphaF(alpha * glow)
+                painter.setBrush(halo)
+                painter.drawRoundedRect(
+                    frame.adjusted(-grow, -grow, grow, grow),
+                    self.RADIUS, self.RADIUS)
+
+        base = QColor(theme.current_palette()["secondary"])
+        base.setAlphaF(0.45)
+        accent = QColor(235, 91, 0)
+        color = QColor(
+            int(base.red() + (accent.red() - base.red()) * glow),
+            int(base.green() + (accent.green() - base.green()) * glow),
+            int(base.blue() + (accent.blue() - base.blue()) * glow))
+        color.setAlphaF(0.45 + 0.50 * glow)
+        pen = QPen(color, 1.2 + 0.6 * glow)
         pen.setStyle(Qt.PenStyle.CustomDashLine)
         pen.setDashPattern([4.0, 3.0])
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -1662,30 +1739,331 @@ class MergeDropZone(QWidget):
         painter.end()
 
 
-class MergeRowList(QWidget):
-    """List of the PDFs queued for merging; rows are draggable to reorder."""
+# merge card geometry (fixed design tokens for the grid)
+CARD_W, CARD_H = 148, 238       # card box
+THUMB_W, THUMB_H = 126, 176     # first-page preview area
+CARD_R = 10                     # card corner radius
+CARD_MIME = "application/x-markgo-merge-card"
+
+
+class ElidedLabel(QLabel):
+    """Single-line label that elides its text with an ellipsis."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt naming
+        self._full = str(text)
+        super().setText(self._elided())
+
+    def text(self) -> str:  # noqa: N802 - Qt naming
+        return self._full
+
+    def _elided(self) -> str:
+        return QFontMetrics(self.font()).elidedText(
+            self._full, Qt.TextElideMode.ElideMiddle,
+            max(self.width() - 2, 24))
+
+    def _reelide(self) -> None:
+        super().setText(self._elided())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        self._reelide()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._reelide()
+
+
+class _Spinner(QFrame):
+    """Rotating arc shown while a thumbnail is being rendered."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(30, 30)
+        self._angle = 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(40)
+        self._timer.timeout.connect(self._tick)
+
+    def start(self) -> None:
+        self.show()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self.hide()
+
+    def _tick(self) -> None:
+        self._angle = (self._angle + 14) % 360
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p = theme.current_palette()
+        rect = QRectF(self.rect()).adjusted(3.0, 3.0, -3.0, -3.0)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(p["border"]), 2.4,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawEllipse(rect)
+        painter.setPen(QPen(QColor(p["key"]), 2.4,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawArc(rect, -self._angle * 16, 100 * 16)
+        painter.end()
+
+
+class _ThumbPane(QFrame):
+    """Dark sheet showing a PDF's first page, or a loading indicator."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(THUMB_W, THUMB_H)
+        self._pm: Optional[QPixmap] = None
+        self._failed = False
+        self.spinner = _Spinner(self)
+        self.spinner.move((THUMB_W - self.spinner.width()) // 2,
+                          (THUMB_H - self.spinner.height()) // 2)
+        self.spinner.start()
+
+    def set_thumb(self, pm: QPixmap) -> None:
+        self._pm = pm
+        self._failed = False
+        self.spinner.stop()
+        self.update()
+
+    def mark_failed(self) -> None:
+        self._pm = None
+        self._failed = True
+        self.spinner.stop()
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p = theme.current_palette()
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QPen(QColor(p["border"]), 1))
+        painter.setBrush(QColor(p["elevated"]))
+        painter.drawRoundedRect(rect, 8, 8)
+        pm = self._pm
+        if pm is not None and not pm.isNull():
+            max_w, max_h = THUMB_W - 12, THUMB_H - 12
+            if pm.width() > max_w or pm.height() > max_h:
+                pm = pm.scaled(max_w, max_h,
+                               Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+            painter.drawPixmap(QPointF((THUMB_W - pm.width()) / 2,
+                                       (THUMB_H - pm.height()) / 2), pm)
+        elif self._failed:
+            # dim document outline so a broken file still reads as a PDF
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(p["tertiary"]), 1.4))
+            painter.drawRoundedRect(
+                QRectF(THUMB_W / 2 - 22, THUMB_H / 2 - 28, 44, 56), 4, 4)
+            painter.setFont(_font(11, 600))
+            painter.setPen(QColor(p["tertiary"]))
+            painter.drawText(QRectF(0, THUMB_H / 2 + 34, THUMB_W, 16),
+                             Qt.AlignmentFlag.AlignCenter, "PDF")
+        painter.end()
+
+
+class PdfCard(QFrame):
+    """Dark card for one queued PDF: preview, name, meta, remove, drag."""
+
+    removeRequested = Signal(int)
+    droppedOn = Signal(int, int)
+
+    def __init__(self, item_id: int, name: str, pages: str, size: str,
+                 parent=None):
+        super().__init__(parent)
+        self._id = item_id
+        self.setObjectName("mergePdfCard")
+        self.setFixedSize(CARD_W, CARD_H)
+        self.setAcceptDrops(True)
+        self._press: Optional[QPoint] = None
+        self._dragging = False
+        self._highlight = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(0)
+
+        self.thumb = _ThumbPane()
+        close = QPushButton("×", self.thumb)
+        close.setObjectName("mergeCardClose")
+        close.setFixedSize(18, 18)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.move(THUMB_W - 24, 4)
+        close.clicked.connect(
+            lambda checked=False, i=item_id: self.removeRequested.emit(i))
+        layout.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addSpacing(9)
+
+        self.name_label = ElidedLabel(name)
+        self.name_label.setObjectName("mergeCardName")
+        self.name_label.setFixedHeight(16)
+        layout.addWidget(self.name_label)
+        layout.addSpacing(3)
+
+        meta = QLabel(f"{size}  ·  {pages} pages")
+        meta.setObjectName("mergeCardMeta")
+        meta.setFixedHeight(14)
+        layout.addWidget(meta)
+
+    # ---------------------------------------------------------- preview
+    def set_thumb(self, pm: QPixmap) -> None:
+        self.thumb.set_thumb(pm)
+
+    def mark_failed(self) -> None:
+        self.thumb.mark_failed()
+
+    # -------------------------------------------------------------- drag
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press = event.position().toPoint()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if (self._press is not None and not self._dragging
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            pos = event.position().toPoint()
+            if (pos - self._press).manhattanLength() >= 6:
+                self._start_drag(pos)
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._press = None
+        super().mouseReleaseEvent(event)
+
+    def _start_drag(self, pos: QPoint) -> None:
+        self._dragging = True
+        self._press = None
+        mime = QMimeData()
+        mime.setData(CARD_MIME, str(self._id).encode("utf-8"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        pm = self.grab()
+        drag.setPixmap(pm)
+        drag.setHotSpot(QPoint(min(max(pos.x(), 0), max(pm.width() - 1, 0)),
+                               min(max(pos.y(), 0), max(pm.height() - 1, 0))))
+        effect = QGraphicsOpacityEffect(self)
+        effect.setOpacity(0.55)
+        self.setGraphicsEffect(effect)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self.setGraphicsEffect(None)
+            self._dragging = False
+
+    @staticmethod
+    def _source_id(md) -> Optional[int]:
+        try:
+            return int(bytes(md.data(CARD_MIME)).decode("utf-8"))
+        except Exception:
+            return None
+
+    def _accept_card_drag(self, event) -> None:
+        md = event.mimeData()
+        if md is not None and md.hasFormat(CARD_MIME):
+            event.acceptProposedAction()
+            if self._source_id(md) != self._id:
+                self.set_drop_highlight(True)
+            return
+        # external file drags keep bubbling up to the drop zone
+        event.ignore()
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._accept_card_drag(event)
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._accept_card_drag(event)
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self.set_drop_highlight(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        md = event.mimeData()
+        if md is not None and md.hasFormat(CARD_MIME):
+            src = self._source_id(md)
+            self.set_drop_highlight(False)
+            if src is not None and src != self._id:
+                self.droppedOn.emit(src, self._id)
+                event.acceptProposedAction()
+                return
+        event.ignore()
+
+    def set_drop_highlight(self, on: bool) -> None:
+        if on == self._highlight:
+            return
+        self._highlight = on
+        self.setProperty("dropTarget", on)
+        style = self.style()
+        if style is not None:
+            style.unpolish(self)
+            style.polish(self)
+
+
+class _ThumbSignals(QObject):
+    """Worker-thread bridge for rendered thumbnails."""
+
+    ready = Signal(str, bytes)  # path key, png bytes (empty = failed)
+
+
+class _ThumbJob(QRunnable):
+    """Render one first page off the GUI thread."""
+
+    def __init__(self, path_key: str, signals: "_ThumbSignals"):
+        super().__init__()
+        self._key = path_key
+        self._sig = signals
+
+    def run(self) -> None:
+        self._sig.ready.emit(self._key, render_thumb_png(self._key) or b"")
+
+
+class MergeGrid(QWidget):
+    """Responsive grid of PDF cards with asynchronously rendered previews.
+
+    Cards are widgets in a flow layout: new files append to the
+    collection, cards can be dragged to reorder, each card can be
+    removed, and thumbnails are cached so reordering or re-entering the
+    merge view never regenerates them.
+    """
 
     orderChanged = Signal(list)
 
-    HEADER_H = 30
-    ROW_H = 48
-    NO_W = 28
-    FILE_X = 36
-    PAGES_X = 0
-    THUMB_W = 48
+    PAD = 12
+    GAP = 12
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._items: dict[int, dict] = {}
+        self._cards: dict[int, PdfCard] = {}
         self._order: list[int] = []
         self._next_id = 1
-        self._drag_id: Optional[int] = None
-        self._dragging = False
-        self._drag_y = 0
+        self._cols = 0
+        self._layout = QGridLayout(self)
+        self._layout.setContentsMargins(self.PAD, self.PAD, self.PAD, self.PAD)
+        self._layout.setSpacing(self.GAP)
+        self._layout.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self._thumb_cache: dict[str, QPixmap] = {}
+        self._thumb_pending: set[str] = set()
+        self._thumb_sig = _ThumbSignals()
+        self._thumb_sig.ready.connect(self._on_thumb_ready)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setMouseTracking(True)
 
-    # ------------------------------------------------------------ api
+    # --------------------------------------------------------------- api
     def add(self, path, pages: str = "-", size: str = "-") -> int:
         path = Path(path)
         item_id = self._next_id
@@ -1696,159 +2074,133 @@ class MergeRowList(QWidget):
             "name": path.name,
             "pages": str(pages),
             "size": str(size),
-            "thumb": first_page_thumb(path),
         }
+        card = PdfCard(item_id, path.name, str(pages), str(size))
+        card.removeRequested.connect(self._remove_item)
+        card.droppedOn.connect(self._move_before)
+        self._cards[item_id] = card
         self._order.append(item_id)
-        self.update()
+        cached = self._thumb_cache.get(str(path))
+        if cached is not None:
+            card.set_thumb(cached)
+        else:
+            self._enqueue_thumb(path)
+        self._relayout()
         return item_id
 
     def remove(self, item_id) -> bool:
-        if item_id in self._items:
-            del self._items[item_id]
-            if item_id in self._order:
-                self._order.remove(item_id)
-            self.update()
-            return True
-        return False
+        return self._remove_item(item_id)
 
-    def order(self) -> list[int]:
-        return list(self._order)
+    def clear(self) -> None:
+        for item_id in list(self._order):
+            self._drop_card(item_id)
+        self._items.clear()
+        self._order.clear()
+        self._relayout()
 
     def count(self) -> int:
         return len(self._order)
+
+    def order(self) -> list[int]:
+        return list(self._order)
 
     def path_at(self, item_id) -> Optional[Path]:
         item = self._items.get(item_id)
         return item["path"] if item else None
 
-    def clear(self) -> None:
-        self._items.clear()
-        self._order.clear()
-        self.update()
-
     def paths(self) -> list[Path]:
         return [self._items[i]["path"] for i in self._order if i in self._items]
 
-    # ------------------------------------------------------------ geometry
-    def _row_at(self, y: int) -> Optional[int]:
-        rel = y - self.HEADER_H
-        if rel < 0:
-            return None
-        idx = rel // self.ROW_H
-        if idx >= len(self._order):
-            return None
-        return self._order[idx]
+    # ------------------------------------------------------------- cards
+    def _drop_card(self, item_id: int) -> None:
+        card = self._cards.pop(item_id, None)
+        if card is not None:
+            self._layout.removeWidget(card)
+            card.deleteLater()
+        self._items.pop(item_id, None)
+        if item_id in self._order:
+            self._order.remove(item_id)
 
-    def _target_index(self, y: int) -> int:
-        target = 0
-        for idx in range(len(self._order)):
-            top = self.HEADER_H + idx * self.ROW_H
-            if top + self.ROW_H // 2 < y:
-                target += 1
-        return target
+    def _remove_item(self, item_id: int) -> bool:
+        if item_id not in self._items:
+            return False
+        self._drop_card(item_id)
+        self._relayout()
+        self.orderChanged.emit(list(self._order))
+        return True
 
-    # ------------------------------------------------------------ drag
-    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        pos = event.position().toPoint()
-        row = self._row_at(pos.y())
-        if row is None:
-            return
-        self._drag_id = row
-        self._drag_y = pos.y()
-        self._dragging = False
-        self.update()
-
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        pos = event.position().toPoint()
-        if self._drag_id is None:
-            return
-        if not self._dragging and abs(pos.y() - self._drag_y) > 6:
-            self._dragging = True
-        if self._dragging:
-            target = self._target_index(pos.y())
-            self._reorder_to(self._drag_id, target)
-            self.update()
-
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_id = None
-            self._dragging = False
-            self.update()
-
+    # ----------------------------------------------------------- reorder
     def _reorder_to(self, drag_id: int, target: int) -> None:
+        if drag_id not in self._order:
+            return
         order = self._order
-        if drag_id in order:
-            order.remove(drag_id)
-            order.insert(max(0, min(target, len(order))), drag_id)
-            self.orderChanged.emit(list(order))
+        order.remove(drag_id)
+        order.insert(max(0, min(target, len(order))), drag_id)
+        self._relayout()
+        self.orderChanged.emit(list(order))
 
-    # ------------------------------------------------------------ painting
-    def _columns(self) -> tuple[int, int, int]:
-        width = max(self.width(), 200)
-        no_w = self.NO_W
-        file_x = self.FILE_X
-        pages_x = max(width - self.THUMB_W - 56, file_x + 10)
-        return no_w, file_x, pages_x
+    def _move_before(self, src_id: int, dst_id: int) -> None:
+        if (src_id == dst_id or src_id not in self._order
+                or dst_id not in self._order):
+            return
+        order = self._order
+        order.remove(src_id)
+        order.insert(order.index(dst_id), src_id)
+        self._relayout()
+        self.orderChanged.emit(list(order))
 
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        width = max(self.width(), 200)
-        no_w, file_x, pages_x = self._columns()
-        pages_w = max(pages_x - file_x - 16, 20)
-        thumb_x = max(width - self.THUMB_W, pages_x + 16)
+    # ------------------------------------------------------------- layout
+    def _column_count(self) -> int:
+        width = self.width()
+        if width <= 1:
+            width = self.sizeHint().width()
+        return max(1, (width - 2 * self.PAD + self.GAP) // (CARD_W + self.GAP))
 
-        # column header
-        p = theme.current_palette()
-        painter.setFont(_font(12, 500))
-        painter.setPen(QColor(p["secondary"]))
-        painter.drawText(QRect(0, 0, no_w, self.HEADER_H),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         "S.No")
-        painter.drawText(QRect(file_x, 0, pages_x - file_x, self.HEADER_H),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         "File")
-        painter.drawText(QRect(pages_x + 8, 0, max(width - thumb_x - 8, 10), self.HEADER_H),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         "Pages")
+    def _relayout(self) -> None:
+        cols = self._column_count()
+        self._cols = cols
+        for i, item_id in enumerate(self._order):
+            card = self._cards.get(item_id)
+            if card is None:
+                continue
+            self._layout.removeWidget(card)
+            self._layout.addWidget(card, i // cols, i % cols,
+                                   Qt.AlignmentFlag.AlignLeft
+                                   | Qt.AlignmentFlag.AlignTop)
 
-        for index, item_id in enumerate(self._order):
-            top = self.HEADER_H + index * self.ROW_H
-            row = QRect(0, top, max(width, 1), self.ROW_H)
-            if index % 2 == 1:
-                painter.fillRect(row, QColor(255, 255, 255, 8) if theme.is_dark()
-                                 else QColor(0, 0, 0, 5))
-            item = self._items.get(item_id, {})
-            painter.setFont(_font(13, 500))
-            painter.setPen(QColor(p["primary"]))
-            number = str(index + 1)
-            painter.drawText(
-                QRect(6, top, no_w - 6, self.ROW_H),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                number)
-            name_rect = QRect(file_x, top, max(pages_x - file_x, 10), self.ROW_H)
-            painter.drawText(
-                name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                _elide(QFontMetrics(painter.font()), str(item.get("name", "")),
-                       max(name_rect.width() - 8, 1)))
-            pages_text = str(item.get("pages", "-"))
-            painter.setFont(_mono_font(12))
-            painter.setPen(QColor(p["tertiary"]))
-            painter.drawText(
-                QRect(pages_x + 8, top, max(width - thumb_x - 16, 10), self.ROW_H),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                pages_text)
-            thumb = item.get("thumb")
-            if thumb is not None and not thumb.isNull():
-                pm = thumb
-                pm = pm.scaled(self.THUMB_W, self.THUMB_W,
-                               Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
-                x = thumb_x + (self.THUMB_W - pm.width()) // 2
-                y = top + (self.ROW_H - pm.height()) // 2
-                painter.drawPixmap(QRect(x, y, pm.width(), pm.height()), pm)
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        if self._column_count() != self._cols:
+            self._relayout()
+
+    # --------------------------------------------------------- thumbnails
+    def _enqueue_thumb(self, path) -> None:
+        key = str(path)
+        if key in self._thumb_cache or key in self._thumb_pending:
+            return
+        self._thumb_pending.add(key)
+        QThreadPool.globalInstance().start(_ThumbJob(key, self._thumb_sig))
+
+    def _on_thumb_ready(self, key: str, data: bytes) -> None:
+        self._thumb_pending.discard(key)
+        pm: Optional[QPixmap] = None
+        if data:
+            pm = QPixmap()
+            if not pm.loadFromData(data):
+                pm = None
+        for item_id in self._order:
+            item = self._items.get(item_id)
+            if item is None or str(item["path"]) != key:
+                continue
+            card = self._cards.get(item_id)
+            if card is None:
+                continue
+            if pm is None:
+                card.mark_failed()
+            else:
+                card.set_thumb(pm)
+        if pm is not None:
+            self._thumb_cache[key] = pm
 
 
 class MergeOutputRow(QWidget):
@@ -1879,7 +2231,6 @@ class MergeOutputRow(QWidget):
         head.addStretch(1)
         self.folder_btn = _GlowIconLabel(
             str(theme.asset_path("assets", "icons", "folder.svg")))
-        self.folder_btn.setToolTip("Choose output folder")
         self.folder_btn.folderClicked.connect(self.folderRequested.emit)
         head.addWidget(self.folder_btn)
         col.addLayout(head)
@@ -1901,8 +2252,8 @@ class _GlowIconLabel(QWidget):
 
     folderClicked = Signal()
 
-    SIZE = 20
-    ICON = 14
+    SIZE = 24
+    ICON = 18
     GROW_STEPS = ((3.0, 0.06), (1.5, 0.10), (0.0, 0.16))
 
     def __init__(self, icon_path: str, parent=None):
@@ -1956,11 +2307,13 @@ class _GlowIconLabel(QWidget):
                 color.setAlphaF(alpha * self._glow)
                 painter.setBrush(color)
                 painter.drawRoundedRect(rect, 7, 7)
-        size = int(self.ICON * self.devicePixelRatioF())
-        pix = self._icon.pixmap(size, size)
-        pix.setDevicePixelRatio(self.devicePixelRatioF())
+        # QIcon.pixmap(w, h) already applies the display DPR; passing
+        # device pixels doubled the logical size and clipped the glyph at
+        # the right/bottom edges on scaled displays.
+        pix = self._icon.pixmap(self.ICON, self.ICON)
         if self._hover:
             pix = _tinted(pix, "#FF7A1F")
-        painter.drawPixmap((self.width() - self.ICON) // 2,
-                           (self.height() - self.ICON) // 2, pix)
+        x = (self.width() - self.ICON) // 2
+        y = (self.height() - self.ICON) // 2
+        painter.drawPixmap(x, y, pix)
         painter.end()

@@ -110,15 +110,33 @@ def main() -> int:
     wm_name = window.file_list.details(0).get("name")
     assert wm_count == 1
 
+    right_wm = window._splitter.sizes()[1]
     window._toggle_merge_mode()
     app.processEvents()
     assert window._merge_mode
     # merge starts independent (no watermark queue leaked in)
-    assert window.merge_rows.count() == 0, "merge queue starts separate"
+    assert window.merge_grid.count() == 0, "merge queue starts separate"
     assert window.merge_out_row.name_edit.text() == "", "merge name starts empty"
-    assert not window.drop_header.isVisible(), "drop header hidden in merge view"
+    assert window.drop_header.isVisible(), "dashed add row shown in merge view"
     assert window.merge_out_row.isVisible(), "output row shown in merge view"
     assert window.clean_btn.text() == "Merge PDFs"
+    assert not window.merge_grid.isVisible(), "card grid hidden while empty"
+    assert not window.file_list.isVisible(), "watermark table hidden in merge view"
+    assert window.merge_add_btn.isVisible(), "big centred button while queue empty"
+    # same right-sidebar width as the watermark page
+    assert window._splitter.sizes()[1] == right_wm, "sidebar width identical"
+    # dashed add row sits above the output name in the right sidebar
+    side_layout = window._splitter.widget(1).layout()
+    hdr_i = side_layout.indexOf(window.drop_header)
+    out_i = side_layout.indexOf(window.merge_out_row)
+    assert 0 <= hdr_i < out_i, "dashed add row above the output name"
+
+    # fewer than two PDFs -> simple message
+    window.add_paths([Path(sample)])
+    app.processEvents()
+    window._merge_clicked()
+    app.processEvents()
+    assert window.warning_label.text() == "Add at least two PDFs to merge."
 
     # add files while in merge mode -> only merge queue changes
     other = Path(tempfile.gettempdir()) / "txtwm.pdf"
@@ -126,17 +144,21 @@ def main() -> int:
         other = Path(sample)
     window.add_paths([Path(sample), other])
     app.processEvents()
-    assert window.merge_rows.count() == 2
+    assert window.merge_grid.count() == 2
     assert len(window._paths) == wm_count, "watermark queue untouched by merge adds"
     assert window.file_list.details(0).get("name") == wm_name
     assert window.merge_out_row.name_edit.text() == Path(sample).name, \
         "merge output name defaults to first merge PDF"
+    assert not window.merge_add_btn.isVisible(), "big button hides once files exist"
+    assert not window.merge_drop_hint.isVisible(), "hint text hides once files exist"
+    assert window.merge_scroll.isVisible(), "card grid shown once files exist"
+    assert len(window.merge_grid._cards) == 2, "one preview card per PDF"
 
     # reorder affects merge only
-    order = window.merge_rows.order()
-    window.merge_rows._reorder_to(order[0], window.merge_rows.count())
+    order = window.merge_grid.order()
+    window.merge_grid._reorder_to(order[0], window.merge_grid.count())
     app.processEvents()
-    assert window.merge_rows.order()[-1] == order[0], "rows reorder"
+    assert window.merge_grid.order()[-1] == order[0], "rows reorder"
     assert window._paths[0] == Path(sample), "watermark order untouched"
 
     # merging writes the prefixed file into the merged folder
@@ -161,6 +183,14 @@ def main() -> int:
     assert not window._merge_mode
     assert window.drop_header.isVisible()
     assert window.clean_btn.text() == "Clean PDFs"
+    assert window._splitter.sizes()[1] == right_wm, "sidebar width restored"
+
+    # frame roundness: square while maximized, rounded while windowed
+    root = window.centralWidget()
+    window._set_frame_rounded(True)
+    assert bool(root.property("maxed")), "maximized -> square frame"
+    window._set_frame_rounded(False)
+    assert not bool(root.property("maxed")), "windowed -> rounded frame"
 
     print("interactions OK")
     sys.stdout.flush()

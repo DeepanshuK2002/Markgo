@@ -224,9 +224,13 @@ def stylesheet(dark: bool = False) -> str:
     }}
     QMainWindow {{ background: transparent; }}
     QDialog, #pageRoot {{ background: {p['page']}; }}
-    QWidget#pageRoot {{
+    QWidget#pageRoot[maxed="false"] {{
         border: 1px solid {p['border']};
         border-radius: 10px;
+    }}
+    QWidget#pageRoot[maxed="true"] {{
+        border: 1px solid {p['border']};
+        border-radius: 0px;
     }}
     QScrollArea, QScrollArea > QWidget > QWidget {{
         background: transparent;
@@ -269,6 +273,10 @@ def stylesheet(dark: bool = False) -> str:
     QWidget#sidePanel {{
         background: {p['sidebar']};
         border-bottom-right-radius: 9px;
+    }}
+    QWidget#sidePanel[maxed="true"] {{
+        background: {p['sidebar']};
+        border-bottom-right-radius: 0px;
     }}
     QLabel#dropTitle {{
         font-size: 16px;
@@ -346,6 +354,45 @@ def stylesheet(dark: bool = False) -> str:
     QLineEdit#mergeNameEdit:focus {{
         border: 1px solid {p['key']};
         background: {p['secondary_bg'] if 'secondary_bg' in p else p['quinary']};
+    }}
+    QFrame#mergePdfCard {{
+        background: {p['quinary']};
+        border: 1px solid {p['border']};
+        border-radius: 10px;
+    }}
+    QFrame#mergePdfCard:hover {{
+        background: {p['hover']};
+        border: 1px solid {p['quaternary']};
+    }}
+    QFrame#mergePdfCard[dropTarget="true"] {{
+        background: {p['keyTint']};
+        border: 1px dashed {p['key']};
+    }}
+    QLabel#mergeCardName {{
+        color: {p['primary']};
+        font-size: {TYPE['callout']}px;
+        font-weight: 500;
+        background: transparent;
+        border: none;
+    }}
+    QLabel#mergeCardMeta {{
+        color: {p['tertiary']};
+        font-size: {TYPE['subhead']}px;
+        background: transparent;
+        border: none;
+    }}
+    QPushButton#mergeCardClose {{
+        background: transparent;
+        border: none;
+        border-radius: 9px;
+        color: {p['tertiary']};
+        font-size: 13px;
+        font-weight: 600;
+        padding: 0;
+    }}
+    QPushButton#mergeCardClose:hover {{
+        background: {p['active']};
+        color: {p['red']};
     }}
     QLabel#hint {{
         color: {p['tertiary']};
