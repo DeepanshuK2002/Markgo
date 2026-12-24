@@ -1580,3 +1580,301 @@ class PreviewPanel(QWidget):
 
     def set_images(self, before: Optional[list], after: Optional[list]) -> None:
         self.compare.set_pages(before, after)
+
+
+# --------------------------------------------------------------------------
+# Merge UI: dashed drop zone and a reorderable row list
+# --------------------------------------------------------------------------
+
+def first_page_thumb(path, width: int = 44, height: int = 44) -> Optional[QPixmap]:
+    """Render the first page of ``path`` as a small thumbnail."""
+    try:
+        import pymupdf
+    except ImportError:
+        return None
+    try:
+        doc = pymupdf.open(str(path))
+        try:
+            if doc.page_count == 0:
+                return None
+            pix = doc[0].get_pixmap(dpi=36)
+            pm = QPixmap()
+            if not pm.loadFromData(pix.tobytes("png")):
+                return None
+        finally:
+            doc.close()
+        return pm.scaled(
+            width, height,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation)
+    except Exception:
+        return None
+
+
+class MergeDropZone(QWidget):
+    """Big dashed rounded drop zone for adding PDFs to the merge."""
+
+    pathsDropped = Signal(list)
+
+    RADIUS = 14
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("mergeDropZone")
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if event.mimeData() is not None and event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        urls = [url for url in event.mimeData().urls() if url.isLocalFile()]
+        paths = [Path(url.toLocalFile()) for url in urls]
+        if paths:
+            self.pathsDropped.emit(paths)
+        event.acceptProposedAction()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(theme.current_palette()["secondary"])
+        color.setAlphaF(0.45)
+        pen = QPen(color, 1)
+        pen.setStyle(Qt.PenStyle.CustomDashLine)
+        pen.setDashPattern([3.0, 3.0])
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(
+            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+            self.RADIUS, self.RADIUS)
+        painter.end()
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p = theme.current_palette()
+        painter.setFont(_font(14, 500))
+        painter.setPen(QColor(p["primary"]))
+        metrics = QFontMetrics(painter.font())
+        title = "Drop PDFs here"
+        hint = "Select PDFs or drop them here"
+        total = metrics.horizontalAdvance(title) + metrics.horizontalAdvance(hint) + 24
+        x = max(0, (self.width() - total) // 2)
+        y = max(0, (self.height() // 2) - metrics.height() // 2)
+        painter.drawText(QRect(x, y, total, metrics.height()), Qt.AlignmentFlag.AlignCenter, title)
+        y += metrics.height() + 2
+        painter.drawText(QRect(x, y, total, metrics.height()), Qt.AlignmentFlag.AlignCenter, hint)
+        painter.end()
+
+
+class MergeRowList(QWidget):
+    """List of the PDFs queued for merging; rows are draggable to reorder."""
+
+    orderChanged = Signal(list)
+
+    HEADER_H = 30
+    ROW_H = 48
+    NO_W = 28
+    FILE_X = 36
+    PAGES_X = 0
+    THUMB_W = 48
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._items: dict[int, dict] = {}
+        self._order: list[int] = []
+        self._next_id = 1
+        self._drag_id: Optional[int] = None
+        self._dragging = False
+        self._drag_y = 0
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setMouseTracking(True)
+
+    # ------------------------------------------------------------ api
+    def add(self, path, pages: str = "-", size: str = "-") -> int:
+        path = Path(path)
+        item_id = self._next_id
+        self._next_id += 1
+        self._items[item_id] = {
+            "id": item_id,
+            "path": path,
+            "name": path.name,
+            "pages": str(pages),
+            "size": str(size),
+            "thumb": first_page_thumb(path),
+        }
+        self._order.append(item_id)
+        self.update()
+        return item_id
+
+    def remove(self, item_id) -> bool:
+        if item_id in self._items:
+            del self._items[item_id]
+            if item_id in self._order:
+                self._order.remove(item_id)
+            self.update()
+            return True
+        return False
+
+    def order(self) -> list[int]:
+        return list(self._order)
+
+    def count(self) -> int:
+        return len(self._order)
+
+    def path_at(self, item_id) -> Optional[Path]:
+        item = self._items.get(item_id)
+        return item["path"] if item else None
+
+    def clear(self) -> None:
+        self._items.clear()
+        self._order.clear()
+        self.update()
+
+    def paths(self) -> list[Path]:
+        return [self._items[i]["path"] for i in self._order if i in self._items]
+
+    # ------------------------------------------------------------ geometry
+    def _row_at(self, y: int) -> Optional[int]:
+        rel = y - self.HEADER_H
+        if rel < 0:
+            return None
+        idx = rel // self.ROW_H
+        if idx >= len(self._order):
+            return None
+        return self._order[idx]
+
+    def _target_index(self, y: int) -> int:
+        target = 0
+        for idx in range(len(self._order)):
+            top = self.HEADER_H + idx * self.ROW_H
+            if top + self.ROW_H // 2 < y:
+                target += 1
+        return target
+
+    # ------------------------------------------------------------ drag
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        pos = event.position().toPoint()
+        row = self._row_at(pos.y())
+        if row is None:
+            return
+        self._drag_id = row
+        self._drag_y = pos.y()
+        self._dragging = False
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        pos = event.position().toPoint()
+        if self._drag_id is None:
+            return
+        if not self._dragging and abs(pos.y() - self._drag_y) > 6:
+            self._dragging = True
+        if self._dragging:
+            target = self._target_index(pos.y())
+            self._reorder_to(self._drag_id, target)
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_id = None
+            self._dragging = False
+            self.update()
+
+    def _reorder_to(self, drag_id: int, target: int) -> None:
+        order = self._order
+        if drag_id in order:
+            order.remove(drag_id)
+            order.insert(max(0, min(target, len(order))), drag_id)
+            self.orderChanged.emit(list(order))
+
+    # ------------------------------------------------------------ painting
+    def _columns(self) -> tuple[int, int, int]:
+        width = max(self.width(), 200)
+        no_w = self.NO_W
+        file_x = self.FILE_X
+        pages_x = max(width - self.THUMB_W - 56, file_x + 10)
+        return no_w, file_x, pages_x
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width = max(self.width(), 200)
+        no_w, file_x, pages_x = self._columns()
+        pages_w = max(pages_x - file_x - 16, 20)
+        thumb_x = max(width - self.THUMB_W, pages_x + 16)
+
+        # column header
+        p = theme.current_palette()
+        painter.setFont(_font(12, 500))
+        painter.setPen(QColor(p["secondary"]))
+        painter.drawText(QRect(0, 0, no_w, self.HEADER_H),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                         "S.No")
+        painter.drawText(QRect(file_x, 0, pages_x - file_x, self.HEADER_H),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                         "File")
+        painter.drawText(QRect(pages_x + 8, 0, max(width - thumb_x - 8, 10), self.HEADER_H),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                         "Pages")
+
+        for index, item_id in enumerate(self._order):
+            top = self.HEADER_H + index * self.ROW_H
+            row = QRect(0, top, max(width, 1), self.ROW_H)
+            if index % 2 == 1:
+                painter.fillRect(row, QColor(255, 255, 255, 8) if theme.is_dark()
+                                 else QColor(0, 0, 0, 5))
+            item = self._items.get(item_id, {})
+            painter.setFont(_font(13, 500))
+            painter.setPen(QColor(p["primary"]))
+            number = str(index + 1)
+            painter.drawText(
+                QRect(6, top, no_w - 6, self.ROW_H),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                number)
+            name_rect = QRect(file_x, top, max(pages_x - file_x, 10), self.ROW_H)
+            painter.drawText(
+                name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                _elide(QFontMetrics(painter.font()), str(item.get("name", "")),
+                       max(name_rect.width() - 8, 1)))
+            pages_text = str(item.get("pages", "-"))
+            painter.setFont(_mono_font(12))
+            painter.setPen(QColor(p["tertiary"]))
+            painter.drawText(
+                QRect(pages_x + 8, top, max(width - thumb_x - 16, 10), self.ROW_H),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                pages_text)
+            thumb = item.get("thumb")
+            if thumb is not None and not thumb.isNull():
+                pm = thumb
+                pm = pm.scaled(self.THUMB_W, self.THUMB_W,
+                               Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+                x = thumb_x + (self.THUMB_W - pm.width()) // 2
+                y = top + (self.ROW_H - pm.height()) // 2
+                painter.drawPixmap(QRect(x, y, pm.width(), pm.height()), pm)
+
+
+class MergeOutputRow(QWidget):
+    """Output name field plus a folder button for the merged PDF."""
+
+    nameChanged = Signal(str)
+    folderRequested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("mergeOutputRow")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        label = QLabel("Output name:")
+        row.addWidget(label)
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("Merged PDF name")
+        row.addWidget(self.name_edit, 1)
+        self.folder_btn = QPushButton()
+        self.folder_btn.setIcon(QIcon(folder_icon(16, "#A1A1AA")))
+        self.folder_btn.setToolTip("Choose output folder")
+        self.folder_btn.clicked.connect(self.folderRequested.emit)
+        row.addWidget(self.folder_btn)

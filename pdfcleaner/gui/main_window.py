@@ -26,13 +26,14 @@ from .. import __version__
 from ..core.analysis import analyze_pdf
 from ..core.batch import BatchProcessor, BatchReport, Job
 from ..core.engine import clean_pdf
+from ..core.merge import merge_pdf
 from ..core.models import CleanOptions, DocumentAnalysis
 from ..core.ocr import ocr_available
 from ..core.preview import page_count, render_pages
 from . import theme
 from .widgets import (
     FileList, PreviewPanel, Push3DButton, _InfoPopup, _Scrim, _paint_scrim,
-    human_size,
+    MergeDropZone, MergeRowList, MergeOutputRow, human_size,
 )
 
 
@@ -760,6 +761,8 @@ class MainWindow(QMainWindow):
 
         self._paths: list[Path] = []
         self._analyses: dict[Path, DocumentAnalysis] = {}
+        self._merge_mode = False
+        self._merge_dir: Optional[Path] = None
         saved_output = self._settings.value("output/dir", "", type=str)
         self._output_dir: Optional[Path] = (
             Path(saved_output) if saved_output else self._default_output_dir())
@@ -810,7 +813,20 @@ class MainWindow(QMainWindow):
         side_layout.setContentsMargins(24, 20, 24, 20)
         side_layout.setSpacing(16)
 
+        # merge-mode widgets: output row on the right (the drop header is
+        # hidden in merge mode) and the merge left pane widgets below
+        self.merge_drop_zone = MergeDropZone()
+        self.merge_drop_zone.pathsDropped.connect(self._merge_paths_dropped)
+        self.merge_rows = MergeRowList()
+        self.merge_rows.orderChanged.connect(self._merge_order_changed)
+        self.merge_out_row = MergeOutputRow()
+        self.merge_out_row.folderRequested.connect(self._merge_choose_output_folder)
+        self._merge_dir = self._default_merge_dir()
+        side_layout.addWidget(self.merge_out_row)
+        self.merge_out_row.hide()
+
         drop_header = _DropHeader()
+        self.drop_header = drop_header
         drop_header.setObjectName("dropHeader")
         drop_head = QHBoxLayout(drop_header)
         drop_head.setContentsMargins(14, 10, 12, 10)
@@ -882,6 +898,19 @@ class MainWindow(QMainWindow):
         self._splitter.setSizes([860, 440])
         content_layout.addWidget(self._splitter, 1)
 
+        # merge left pane: big dashed drop zone on top, row list below
+        self.merge_left = QWidget()
+        self.merge_left.setObjectName("mergeLeft")
+        left_layout = QVBoxLayout(self.merge_left)
+        left_layout.setContentsMargins(24, 20, 24, 20)
+        left_layout.setSpacing(12)
+        left_layout.addWidget(self.merge_drop_zone)
+        self.merge_add_btn = Push3DButton("Add PDFs")
+        self.merge_add_btn.clicked.connect(self._choose_files)
+        left_layout.addWidget(self.merge_add_btn)
+        left_layout.addWidget(self.merge_rows)
+        left_layout.addStretch(1)
+
         # ---- settings menu (gear) ---------------------------------------
         self._build_settings_menu()
 
@@ -904,7 +933,7 @@ class MainWindow(QMainWindow):
         self.divider_btn.setIcon(self._icon("panel-right.svg"))
         self.divider_btn.setIconSize(QSize(18, 18))
         self.divider_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.divider_btn.clicked.connect(self._toggle_sidebar)
+        self.divider_btn.clicked.connect(self._on_divider_clicked)
         self.divider_btn.raise_()
         self._splitter.installEventFilter(self)
         self._splitter.splitterMoved.connect(lambda *_: self._position_divider_button())
@@ -948,6 +977,10 @@ class MainWindow(QMainWindow):
         self.doc_label = QLabel("")
         self.doc_label.setObjectName("docName")
         bar.addWidget(self.doc_label, 1)
+
+        self.merge_btn = _ChromeButton("merge.svg", glow_color="#F59E0B")
+        self.merge_btn.clicked.connect(self._toggle_merge_mode)
+        bar.addWidget(self.merge_btn)
 
         gear = _ChromeButton("settings.svg", glow_color="#F59E0B")
         self.gear = gear
@@ -1403,9 +1436,19 @@ class MainWindow(QMainWindow):
         return self.sidebar_action.isChecked()
 
     def _update_divider_button(self) -> None:
-        shown = self.sidebar_action.isChecked()
-        self.divider_btn.setIcon(
-            self._icon("panel-right.svg" if shown else "panel-right-closed.svg"))
+        if self._merge_mode:
+            # in merge mode the left divider becomes the preview icon
+            icon = "preview.svg"
+        else:
+            shown = self.sidebar_action.isChecked()
+            icon = "panel-right.svg" if shown else "panel-right-closed.svg"
+        self.divider_btn.setIcon(self._icon(icon))
+
+    def _on_divider_clicked(self) -> None:
+        if self._merge_mode:
+            self._show_merged_preview()
+        else:
+            self._toggle_sidebar()
 
     def _position_divider_button(self) -> None:
         """Place the toggle in the left section, 5% in from its right edge."""
@@ -1524,6 +1567,8 @@ class MainWindow(QMainWindow):
             self._update_table_visibility()
             if self.file_list.current_index() < 0:
                 self.file_list.select(0)
+        if self._merge_mode:
+            self._sync_merge_rows()
 
     def _remove_selected(self) -> None:
         self._remove_rows(self._selected_rows())
@@ -1538,6 +1583,8 @@ class MainWindow(QMainWindow):
         self.file_list.remove_rows(rows)
         self._reset_clean_button()
         self._update_table_visibility()
+        if self._merge_mode:
+            self._sync_merge_rows()
         if not self._paths:
             self._preview_token += 1
             self.preview.clear("Add a PDF to preview it.")
@@ -1753,6 +1800,9 @@ class MainWindow(QMainWindow):
             self.preview.clear("Select a PDF to preview it.")
             self._set_doc_title("")
             return
+        self._preview_path(path)
+
+    def _preview_path(self, path: Path) -> None:
         self._set_doc_title(path.name)
         self._preview_token += 1
         token = self._preview_token
@@ -1792,16 +1842,161 @@ class MainWindow(QMainWindow):
                 result.append(pix)
         return result
 
+    # --------------------------------------------------------------- merge
+    def _default_merge_dir(self) -> Path:
+        docs = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation)
+        return Path(docs or Path.home()) / "Markgo pdf" / "Merged pdf"
+
+    def _toggle_merge_mode(self) -> None:
+        if self._merge_mode:
+            self._exit_merge_mode()
+        else:
+            self._enter_merge_mode()
+
+    def _enter_merge_mode(self) -> None:
+        if self._merge_mode:
+            return
+        self._merge_mode = True
+        self.merge_btn.set_icon_name("eraser.svg")
+        # swap the left pane: the merge drop zone + row list replace the
+        # preview surface
+        self._splitter.replaceWidget(0, self.merge_left)
+        self.merge_left.show()
+        self.preview.hide()
+        # the right sidebar: drop header out, output row in
+        self.drop_header.hide()
+        self.merge_out_row.show()
+        # the bottom action becomes "Merge PDFs"
+        self.clean_btn.setText("Merge PDFs")
+        # the left divider becomes the preview icon
+        self._update_divider_button()
+        self._sync_merge_rows()
+        self._sync_merge_output_name()
+
+    def _exit_merge_mode(self) -> None:
+        if not self._merge_mode:
+            return
+        self._merge_mode = False
+        self.merge_btn.set_icon_name("merge.svg")
+        self._splitter.replaceWidget(0, self.preview)
+        self.preview.show()
+        self.merge_left.hide()
+        self.drop_header.show()
+        self.merge_out_row.hide()
+        self._reset_clean_button()
+        self._update_divider_button()
+
+    def _sync_merge_rows(self) -> None:
+        self.merge_rows.clear()
+        for path in self._paths:
+            try:
+                pages = page_count(path)
+            except Exception:
+                pages = None
+            size = human_size(path.stat().st_size) if path.exists() else "-"
+            self.merge_rows.add(path, str(pages or "-"), size)
+        self._sync_merge_output_name()
+
+    def _rebuild_file_list_rows(self) -> None:
+        self.file_list.clear()
+        for path in self._paths:
+            try:
+                pages = page_count(path)
+            except Exception:
+                pages = None
+            size = human_size(path.stat().st_size) if path.exists() else "-"
+            self.file_list.add(
+                name=path.name, pages=str(pages or "-"), size=size)
+            if path in self._analyses:
+                analysis = self._analyses[path]
+                index = self.file_list.count() - 1
+                self.file_list.set_details(
+                    index,
+                    name=path.name,
+                    pages=str(analysis.pages or "-"),
+                    size=human_size(analysis.size_bytes),
+                    watermarks=analysis.summary())
+
+    def _merge_order_changed(self, order: list[int]) -> None:
+        paths = [self.merge_rows.path_at(i) for i in order]
+        paths = [p for p in paths if p is not None]
+        if paths != self._paths:
+            self._paths = paths
+            self._rebuild_file_list_rows()
+        self._sync_merge_output_name()
+
+    def _merge_paths_dropped(self, paths: list[Path]) -> None:
+        self.add_paths(paths)
+
+    def _merge_choose_output_folder(self) -> None:
+        start = str(self._merge_dir or Path.home())
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choose output folder", start)
+        if folder:
+            self._merge_dir = Path(folder)
+
+    def _sync_merge_output_name(self) -> None:
+        if not self.merge_out_row.name_edit.text().strip() and self._paths:
+            self.merge_out_row.name_edit.setText(self._paths[0].name)
+
+    def _merged_output_path(self) -> Path:
+        name = self.merge_out_row.name_edit.text().strip()
+        if not name and self._paths:
+            name = self._paths[0].name
+        if not name:
+            name = "merged"
+        if not name.lower().endswith(".pdf"):
+            name += ".pdf"
+        base = self._merge_dir or self._default_merge_dir()
+        return Path(base) / f"Merged {name}"
+
+    def _merge_clicked(self) -> None:
+        paths = self.merge_rows.paths()
+        if not paths:
+            self._show_warning("Add at least one PDF first.")
+            return
+        target = self._merged_output_path()
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            merge_pdf(paths, target)
+        except Exception as exc:
+            self._show_warning(f"Merge failed: {exc}")
+            return
+        self._show_warning(f"Merged {len(paths)} PDF(s) -> {target.name}")
+
+    def _show_merged_preview(self) -> None:
+        paths = self.merge_rows.paths()
+        if not paths:
+            self._show_warning("Add at least one PDF first.")
+            return
+        target = self._merged_output_path()
+        try:
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                merge_pdf(paths, target)
+        except Exception as exc:
+            self._show_warning(f"Merge failed: {exc}")
+            return
+        # leave merge mode and preview the merged file
+        self._exit_merge_mode()
+        self._preview_path(target)
+
     # --------------------------------------------------------------- batch
     def _clean_clicked(self) -> None:
-        if self._download_mode:
+        if self._merge_mode:
+            self._merge_clicked()
+        elif self._download_mode:
             self._open_output_folder()
         else:
             self._start_batch()
 
     def _reset_clean_button(self) -> None:
         self._download_mode = False
-        self.clean_btn.setText("Clean PDFs")
+        if self._merge_mode:
+            self.clean_btn.setText("Merge PDFs")
+        else:
+            self.clean_btn.setText("Clean PDFs")
         self.clean_btn.set_variant("red")
 
     def _start_batch(self) -> None:

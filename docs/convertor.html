@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Markgo - file convertor</title>
+  <meta name="description" content="Convert files online - drop or select files, pick a format and convert. Simple, private and free.">
+  <link rel="icon" href="favicon.png">
+  <script>
+    try {
+      var t = localStorage.getItem('markgo:theme');
+      var dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    } catch (e) {}
+  </script>
+  <style>
+    @font-face {
+      font-family: "DM Sans";
+      src: url("DMSans-Variable.ttf") format("truetype-variations");
+      font-weight: 100 1000;
+      font-display: swap;
+    }
+    :root {
+      --font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --header-emphasized: 700 34px / 40px var(--font-family);
+      --large-title-emphasized: 700 26px / 32px var(--font-family);
+      --title-1-emphasized: 700 22px / 26px var(--font-family);
+      --title-2: 400 17px / 22px var(--font-family);
+      --title-2-emphasized: 700 17px / 22px var(--font-family);
+      --title-3: 400 15px / 20px var(--font-family);
+      --title-3-emphasized: 600 15px / 20px var(--font-family);
+      --body: 400 13px / 16px var(--font-family);
+      --body-tall: 400 13px / 18px var(--font-family);
+      --body-emphasized: 600 13px / 16px var(--font-family);
+      --callout: 400 12px / 15px var(--font-family);
+      --callout-medium: 500 12px / 15px var(--font-family);
+      --callout-emphasized: 600 12px / 15px var(--font-family);
+      --subhead-emphasized: 600 11px / 14px var(--font-family);
+      --footnote: 400 11px / 14px var(--font-family);
+      --caption-2: 500 10px / 13px var(--font-family);
+      --body-gutter: 25px;
+      --radius-nav-item: 8px;
+      --radius-pill: 1000px;
+      --spring-soft: linear(0, .0085, .0314, .0656, .108, .1564, .2088, .2634, .319, .3744, .4287, .4814, .5318, .5796, .6246, .6666, .7054, .7412, .774, .8038, .8307, .8549, .8766, .8959, .9129, .928, .9411, .9525, .9624, .9709, .9782, .9843, .9894, .9937, .9972, 1, 1.0023, 1.004, 1.0054, 1.0064, 1.007, 1.0075, 1.0077, 1.0077, 1.0076, 1.0074, 1.0072, 1.0068, 1.0064, 1.006, 1.0056, 1.0052, 1.0047, 1.0043, 1.0039, 1.0035, 1.0032, 1.0028, 1.0025, 1.0022, 1);
+      --pageBG: #fff;
+      --systemPrimary: #000000e0;
+      --systemSecondary: #0000008f;
+      --systemTertiary: #0000007a;
+      --systemQuaternary: #0000001a;
+      --systemQuinary: #0000000d;
+      --keyColor: #f73e40;
+      --keyColor-rollover: #e32e31;
+      --keyColor-pressed: #c92528;
+      --labelDivider: #00000026;
+      --tracklistHoverColor: #0000000f;
+      --shelfBG: #0000000d;
+      --containerInnerStroke: #000;
+      --containerInnerStrokeAlpha: .1;
+      --glassMaterialBackground: #f5f5f78c;
+      --dialogShadowColor: #00000040;
+      color-scheme: light;
+    }
+    :root[data-theme=dark] {
+      --pageBG: #1f1f1f;
+      --systemPrimary: #ffffffeb;
+      --systemSecondary: #ffffffa3;
+      --systemTertiary: #fff6;
+      --systemQuaternary: #ffffff1a;
+      --systemQuinary: #ffffff0d;
+      --labelDivider: #ffffff1a;
+      --tracklistHoverColor: #ffffff0f;
+      --shelfBG: #ffffff0d;
+      --containerInnerStroke: #fff;
+      --containerInnerStrokeAlpha: .25;
+      --glassMaterialBackground: #26262899;
+      --dialogShadowColor: #0000008c;
+      color-scheme: dark;
+    }
+    *, :before, :after { box-sizing: border-box; }
+    * { margin: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--pageBG);
+      color: var(--systemPrimary);
+      font: var(--body);
+      min-height: 100dvh;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizelegibility;
+      transition: background-color .25s ease, color .25s ease;
+    }
+    button { font: inherit; color: inherit; cursor: pointer; background: 0 0; border: 0; padding: 0; }
+    a { color: inherit; text-decoration: none; }
+    img { display: block; }
+    ::selection { background: color-mix(in srgb, var(--keyColor) 40%, transparent); }
+
+    .site-nav {
+      z-index: 30;
+      height: 68px;
+      padding: 0 var(--body-gutter);
+      background: linear-gradient(to bottom, var(--pageBG) 0%, var(--pageBG) 64%, color-mix(in srgb, var(--pageBG) 72%, transparent) 84%, transparent 100%);
+      align-items: center;
+      gap: 16px;
+      display: flex;
+      position: sticky;
+      top: 0;
+    }
+    .brand { flex: none; align-items: center; gap: 10px; display: flex; }
+    .brand-mark { width: 24px; height: 24px; border-radius: 6px; }
+    .brand-name { font: var(--title-2-emphasized); letter-spacing: -.01em; }
+    .site-actions { flex: none; align-items: center; gap: 6px; margin-left: auto; display: flex; }
+    .icon-button {
+      width: 32px; height: 32px;
+      color: var(--systemSecondary);
+      border-radius: 50%;
+      place-items: center;
+      transition: background-color .1s ease-in, color .1s ease-in;
+      display: grid;
+    }
+    .icon-button:hover { background: var(--tracklistHoverColor); color: var(--systemPrimary); }
+
+    .hero {
+      padding: clamp(52px, 8vh, 96px) var(--body-gutter) clamp(30px, 5vh, 56px);
+      text-align: center;
+    }
+    .hero-inner {
+      max-width: 820px;
+      margin: 0 auto;
+      flex-direction: column;
+      align-items: center;
+      display: flex;
+      position: relative;
+    }
+    .hero-title {
+      font: 700 clamp(30px, 4.6vw, 46px) / 1.08 var(--font-family);
+      letter-spacing: -.025em;
+    }
+    .hero-title em { font-style: normal; color: var(--keyColor); }
+    .hero-sub {
+      max-width: 560px;
+      font: var(--title-2);
+      color: var(--systemSecondary);
+      margin-top: 18px;
+    }
+    .hero-actions {
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      margin-top: 26px;
+      display: flex;
+    }
+    .quick-note { font: var(--footnote); color: var(--systemTertiary); margin-top: 12px; }
+    .quick-note code { background: var(--systemQuinary); border-radius: 5px; padding: 1px 6px; }
+
+    .button {
+      border-radius: var(--radius-pill);
+      background: var(--systemQuinary);
+      color: var(--systemPrimary);
+      font: var(--callout-emphasized);
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      padding: 10px 18px;
+      transition: background-color .1s ease-in, transform .15s var(--spring-soft);
+      display: inline-flex;
+    }
+    .button:hover { background: var(--systemQuaternary); }
+    .button:active { transform: scale(.97); }
+    .button.primary { background: var(--keyColor); color: #fff; }
+    .button.primary:hover { background: var(--keyColor-rollover); }
+    .button.primary:active { background: var(--keyColor-pressed); }
+    .button svg { flex: none; }
+
+    .page-section {
+      width: 100%;
+      max-width: 1040px;
+      padding: 22px var(--body-gutter) 42px;
+      margin: 0 auto;
+    }
+    .section-head { flex-direction: column; gap: 8px; margin-bottom: 20px; display: flex; }
+    .section-title {
+      font: 700 clamp(22px, 2.6vw, 30px) / 1.12 var(--font-family);
+      letter-spacing: -.02em;
+    }
+    .section-sub { max-width: 620px; font: var(--title-3); color: var(--systemSecondary); }
+
+    .card-grid {
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      display: grid;
+    }
+    .card {
+      background: var(--shelfBG);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--containerInnerStroke) calc(var(--containerInnerStrokeAlpha) * 50%), transparent);
+      border-radius: 14px;
+      flex-direction: column;
+      gap: 8px;
+      padding: 18px;
+      display: flex;
+    }
+    .card h3 { font: var(--title-3-emphasized); }
+    .card p { font: var(--callout); color: var(--systemSecondary); }
+    .card-top { color: var(--keyColor); align-items: center; gap: 8px; display: flex; }
+    .card-top h3 { color: var(--systemPrimary); }
+
+    .download-card {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      padding: 22px 24px;
+    }
+    .download-copy { gap: 4px; display: flex; flex-direction: column; }
+    .download-copy h3 { font: var(--title-2-emphasized); }
+    .download-copy p { font: var(--callout); color: var(--systemSecondary); }
+    .tag {
+      border-radius: var(--radius-pill);
+      background: var(--systemQuinary);
+      color: var(--systemSecondary);
+      font: var(--caption-2);
+      padding: 2px 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .tag.key { background: color-mix(in srgb, var(--keyColor) 16%, transparent); color: var(--keyColor); }
+
+    .attribution {
+      width: 100%;
+      max-width: 1040px;
+      padding: 40px var(--body-gutter) 60px;
+      border-top: 1px solid var(--labelDivider);
+      color: var(--systemSecondary);
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .attribution h2 {
+      font: var(--subhead-emphasized);
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--systemTertiary);
+    }
+    .footer-links { font: var(--callout-medium); flex-wrap: wrap; gap: 16px; display: flex; }
+    .footer-links a:hover { color: var(--systemPrimary); }
+    .fine { font: var(--footnote); color: var(--systemTertiary); max-width: 620px; }
+
+    @media (min-width: 1000px) { :root { --body-gutter: 40px; } }
+    @media (max-width: 560px) {
+      .hero { padding-top: 48px; }
+      .hero-title { font-size: clamp(30px, 8.4vw, 40px); }
+      .hero-sub { font: var(--body-tall); margin-top: 14px; }
+      .download-card { flex-direction: column; align-items: flex-start; }
+    }
+    .convertor-drop {
+      border: 1.5px dashed color-mix(in srgb, var(--systemTertiary) 60%, transparent);
+      border-radius: 16px;
+      padding: 46px 20px 42px;
+      text-align: center;
+      color: var(--systemSecondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      transition: border-color .15s ease, background-color .15s ease;
+    }
+    .convertor-drop.dragover {
+      border-color: var(--keyColor);
+      background: color-mix(in srgb, var(--keyColor) 6%, transparent);
+    }
+    .dz-title { font: var(--title-3-emphasized); color: var(--systemPrimary); margin-top: 10px; }
+    .dz-sub { font: var(--callout); }
+    .dz-note { font: var(--footnote); color: var(--systemTertiary); margin-top: 10px; }
+    .convertor-card { gap: 14px; }
+    .format-row { align-items: center; gap: 12px; display: flex; flex-wrap: wrap; margin-bottom: 6px; }
+    .format-label { font: var(--callout-emphasized); color: var(--systemSecondary); }
+    .format-options { gap: 6px; display: flex; flex-wrap: wrap; }
+    .format-chip {
+      border-radius: var(--radius-pill);
+      background: var(--systemQuinary);
+      color: var(--systemPrimary);
+      font: var(--callout-medium);
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      padding: 6px 12px;
+      transition: background-color .1s ease, color .1s ease;
+    }
+    .format-chip:hover { background: var(--systemQuaternary); }
+    .format-chip.active { background: var(--keyColor); color: #fff; }
+    .file-list { list-style: none; padding: 0; margin: 0; flex-direction: column; gap: 8px; display: flex; }
+    .file-item {
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--systemQuinary);
+      border-radius: 10px;
+      display: flex;
+    }
+    .file-item .fname { font: var(--callout-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-item .fmeta { font: var(--footnote); color: var(--systemTertiary); flex: none; }
+    .file-item .fstate { font: var(--caption-2); flex: none; }
+    .fstate.wait { color: var(--systemTertiary); }
+    .fstate.run { color: var(--keyColor); }
+    .fstate.ok { color: #16a34a; }
+    .fstate.err { color: #e32e31; }
+    .hint { font: var(--footnote); color: var(--systemTertiary); }
+    .file-item .flink { font: var(--callout-medium); color: var(--keyColor); flex: none; }
+    .file-item .flink:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <header class="site-nav">
+    <a class="brand" href="#top">
+      <img class="brand-mark" src="logo.svg" alt="Markgo logo">
+      <span class="brand-name">Markgo</span>
+    </a>
+    <div class="site-actions">
+      <a class="icon-button" href="https://github.com/DeepanshuK2002/Markgo" target="_blank" rel="noreferrer" aria-label="Markgo on GitHub">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.72-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.59.23 2.76.11 3.05.73.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      </a>
+      <button class="icon-button" id="theme-toggle" aria-label="Switch appearance">
+        <svg id="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-inner">
+        <h1 class="hero-title">Convert <em>anything</em>.</h1>
+        <p class="hero-sub">Drop or select files, pick the output format and convert - simple, private and free.</p>
+        <div class="hero-actions">
+          <a class="button" href="index.html">Back to Markgo</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section">
+      <div class="section-head">
+        <h2 class="section-title">Convert files</h2>
+        <p class="section-sub">Select one or more files. The conversion is handled by the connected Markgo web service.</p>
+      </div>
+      <div class="card convertor-card">
+        <div id="step-pick">
+          <div class="convertor-drop" id="dropzone">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 0 4.5 4.5M12 3 7.5 7.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <div class="dz-title">Drop files here</div>
+            <div class="dz-sub">or</div>
+            <button class="button primary" id="choose" type="button">Select files</button>
+            <div class="dz-note">Up to 10 files &middot; any format the service supports</div>
+          </div>
+          <input type="file" id="fileinput" multiple hidden>
+        </div>
+
+        <div id="step-convert" hidden>
+          <div class="format-row">
+            <span class="format-label">Convert to</span>
+            <div class="format-options" id="formats"></div>
+          </div>
+          <ul class="file-list" id="filelist"></ul>
+          <div class="hero-actions">
+            <button class="button primary" id="convert" type="button">Convert</button>
+            <button class="button" id="clear" type="button">Clear</button>
+          </div>
+          <p id="status" class="hint"></p>
+        </div>
+
+        <div id="step-done" hidden>
+          <ul class="file-list" id="results"></ul>
+          <div class="hero-actions">
+            <a class="button primary" id="download-all" download>Download all</a>
+            <button class="button" id="again" type="button">Convert more files</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="attribution">
+    <h2>Markgo</h2>
+    <div class="footer-links">
+      <a href="https://github.com/DeepanshuK2002/Markgo">GitHub repository</a>
+      <a href="https://github.com/DeepanshuK2002/Markgo/releases">Release notes</a>
+      <a href="https://github.com/DeepanshuK2002">Deepanshu Kashyap</a>
+    </div>
+    <p class="fine">Markgo runs entirely on your machine and verifies every output: same page count and page sizes, and the extracted text must be an ordered subset of the original. Your source files are never modified.</p>
+  </footer>
+
+  <script>
+    (function () {
+      var MAX_FILES = 10;
+      var input = document.getElementById('fileinput');
+      var choose = document.getElementById('choose');
+      var drop = document.getElementById('dropzone');
+      var stepPick = document.getElementById('step-pick');
+      var stepConvert = document.getElementById('step-convert');
+      var stepDone = document.getElementById('step-done');
+      var formatsEl = document.getElementById('formats');
+      var listEl = document.getElementById('filelist');
+      var resultsEl = document.getElementById('results');
+      var statusEl = document.getElementById('status');
+      var convertBtn = document.getElementById('convert');
+      var clearBtn = document.getElementById('clear');
+      var againBtn = document.getElementById('again');
+      var api = localStorage.getItem('markgo:api') || 'https://vol-designed-kim-const.trycloudflare.com';
+      var formats = ['pdf', 'docx', 'png', 'jpg', 'txt', 'html'];
+      var format = formats[0];
+      var files = [];
+
+      function human(n) {
+        if (n < 1024) return n + ' B';
+        var u = ['KB', 'MB', 'GB'], i = -1;
+        do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+        return n.toFixed(1) + ' ' + u[i];
+      }
+
+      function show(step) {
+        stepPick.hidden = step !== 'pick';
+        stepConvert.hidden = step !== 'convert';
+        stepDone.hidden = step !== 'done';
+      }
+
+      function renderFormats() {
+        formatsEl.innerHTML = '';
+        formats.forEach(function (f) {
+          var chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'format-chip' + (f === format ? ' active' : '');
+          chip.textContent = f;
+          chip.addEventListener('click', function () { format = f; renderFormats(); });
+          formatsEl.appendChild(chip);
+        });
+      }
+
+      function renderFiles() {
+        listEl.innerHTML = '';
+        files.forEach(function (f) {
+          var li = document.createElement('li');
+          li.className = 'file-item';
+          li.innerHTML = '<span class="fname"></span><span class="fmeta"></span><span class="fstate wait">Ready</span>';
+          li.querySelector('.fname').textContent = f.name;
+          li.querySelector('.fmeta').textContent = human(f.size);
+          listEl.appendChild(li);
+        });
+      }
+
+      function setStatus(t) { statusEl.textContent = t || ''; }
+
+      function addFiles(arr) {
+        for (var i = 0; i < arr.length && files.length < MAX_FILES; i++) {
+          if (files.indexOf(arr[i]) === -1) files.push(arr[i]);
+        }
+        renderFiles();
+        show('convert');
+      }
+
+      function reset() {
+        files = [];
+        renderFiles();
+        setStatus('');
+        show('pick');
+      }
+
+      choose.addEventListener('click', function () { input.click(); });
+      input.addEventListener('change', function () {
+        addFiles(Array.prototype.slice.call(input.files));
+        input.value = '';
+      });
+      ['dragenter', 'dragover'].forEach(function (n) {
+        drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add('dragover'); });
+      });
+      ['dragleave', 'drop'].forEach(function (n) {
+        drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove('dragover'); });
+      });
+      drop.addEventListener('drop', function (e) {
+        addFiles(Array.prototype.slice.call(e.dataTransfer.files));
+      });
+      clearBtn.addEventListener('click', reset);
+      againBtn.addEventListener('click', reset);
+
+      function setRowState(row, state, text) {
+        row.querySelector('.fstate').className = 'fstate ' + state;
+        row.querySelector('.fstate').textContent = text;
+      }
+
+      convertBtn.addEventListener('click', function () {
+        if (!files.length) { setStatus('Choose at least one file.'); return; }
+        convertBtn.disabled = true;
+        clearBtn.disabled = true;
+        var rows = listEl.children;
+        var done = 0;
+        var anyOk = false;
+        files.forEach(function (f, i) {
+          setRowState(rows[i], 'run', 'Converting…');
+          var form = new FormData();
+          form.append('file', f);
+          form.append('to', format);
+          fetch(api + '/api/convert', { method: 'POST', body: form })
+            .then(function (res) {
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              return res.blob();
+            })
+            .then(function (blob) {
+              anyOk = true;
+              setRowState(rows[i], 'ok', 'Done');
+              var url = URL.createObjectURL(blob);
+              var a = document.createElement('a');
+              a.className = 'flink';
+              a.href = url;
+              a.download = f.name.replace(/\.[^.]+$/, '') + '.' + format;
+              a.textContent = 'Download';
+              rows[i].appendChild(a);
+            })
+            .catch(function (err) {
+              setRowState(rows[i], 'err', 'Failed');
+              setStatus('Error: ' + (err && err.message ? err.message : err));
+            })
+            .then(function () {
+              done++;
+              if (done === files.length) {
+                convertBtn.disabled = false;
+                clearBtn.disabled = false;
+                if (anyOk) setStatus('Conversion finished.');
+                setTimeout(function () {
+                  show('done');
+                  resultsEl.innerHTML = listEl.innerHTML;
+                }, 600);
+              }
+            });
+        });
+      });
+
+      renderFormats();
+      show('pick');
+    })();
+  </script>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var button = document.getElementById('theme-toggle');
+      var icon = document.getElementById('theme-icon');
+      var moon = '<path fill="currentColor" stroke="none" d="M20.6 14.3A8.8 8.8 0 0 1 9.7 3.4 9 9 0 1 0 20.6 14.3Z"/>';
+      var sun = '<circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/>';
+      function paint() {
+        var dark = root.dataset.theme === 'dark';
+        icon.innerHTML = dark ? sun : moon;
+        button.setAttribute('aria-label', dark ? 'Switch to light appearance' : 'Switch to dark appearance');
+      }
+      button.addEventListener('click', function () {
+        var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        try { localStorage.setItem('markgo:theme', next); } catch (e) {}
+        paint();
+      });
+      paint();
+    })();
+  </script>
+</body>
+</html>

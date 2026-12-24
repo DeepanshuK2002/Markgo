@@ -2,6 +2,7 @@
 import glob
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -81,7 +82,7 @@ def main() -> int:
 
     # window controls: hover glows the container, never recolours the glyph
     chrome = window.findChildren(_ChromeButton)
-    assert len(chrome) == 4, "settings, minimize, maximize, close"
+    assert len(chrome) == 5, "merge, settings, minimize, maximize, close"
     for btn in chrome:
         assert btn.size().toTuple() == (_ChromeButton.SIZE, _ChromeButton.SIZE)
         key = btn.icon().cacheKey()
@@ -100,6 +101,53 @@ def main() -> int:
     app.processEvents()
     assert len(window._paths) == 0
     assert not window.file_list.isVisible(), "table hides when the queue is empty"
+
+    # ---- merge view ---------------------------------------------------
+    window.add_paths([Path(sample)])
+    app.processEvents()
+    window._toggle_merge_mode()
+    app.processEvents()
+    assert window._merge_mode
+    assert window.merge_rows.count() == 1, "merge rows mirror the queue"
+    assert not window.drop_header.isVisible(), "drop header hidden in merge view"
+    assert window.merge_out_row.isVisible(), "output row shown in merge view"
+    assert window.clean_btn.text() == "Merge PDFs"
+    assert window.merge_out_row.name_edit.text() == Path(sample).name, \
+        "output name defaults to the first PDF's filename"
+
+    # a second file: rows stay in sync and stay draggable
+    other = Path(tempfile.gettempdir()) / "txtwm.pdf"
+    if not other.exists():
+        other = Path(sample)
+    window.add_paths([other])
+    app.processEvents()
+    assert window.merge_rows.count() == len(window._paths)
+    order = window.merge_rows.order()
+    window.merge_rows._reorder_to(order[0], window.merge_rows.count())
+    app.processEvents()
+    assert window.merge_rows.order()[-1] == order[0], "rows reorder"
+
+    # merging writes the prefixed file into the merged folder
+    target = window._merged_output_path()
+    window._merge_clicked()
+    app.processEvents()
+    assert target.exists(), "merged PDF written"
+    assert target.name.startswith("Merged "), "saved filename gets the prefix"
+    assert target.parent.name == "Merged pdf", "separate merged folder"
+
+    # preview icon: the divider button opens the merged file's preview
+    window._toggle_merge_mode()
+    window._toggle_merge_mode()
+    window._show_merged_preview()
+    app.processEvents()
+    assert not window._merge_mode, "preview leaves merge view"
+    assert window.doc_label.text(), "merged file shown in the title bar"
+
+    window._exit_merge_mode()
+    app.processEvents()
+    assert not window._merge_mode
+    assert window.drop_header.isVisible()
+    assert window.clean_btn.text() == "Clean PDFs"
 
     print("interactions OK")
     sys.stdout.flush()
