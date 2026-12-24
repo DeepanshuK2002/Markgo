@@ -102,30 +102,42 @@ def main() -> int:
     assert len(window._paths) == 0
     assert not window.file_list.isVisible(), "table hides when the queue is empty"
 
-    # ---- merge view ---------------------------------------------------
+    # ---- merge view (fully separate from watermark) -------------------
+    # add a watermark file first so we can prove merge doesn't touch it
     window.add_paths([Path(sample)])
     app.processEvents()
+    wm_count = len(window._paths)
+    wm_name = window.file_list.details(0).get("name")
+    assert wm_count == 1
+
     window._toggle_merge_mode()
     app.processEvents()
     assert window._merge_mode
-    assert window.merge_rows.count() == 1, "merge rows mirror the queue"
+    # merge starts independent (no watermark queue leaked in)
+    assert window.merge_rows.count() == 0, "merge queue starts separate"
+    assert window.merge_out_row.name_edit.text() == "", "merge name starts empty"
     assert not window.drop_header.isVisible(), "drop header hidden in merge view"
     assert window.merge_out_row.isVisible(), "output row shown in merge view"
     assert window.clean_btn.text() == "Merge PDFs"
-    assert window.merge_out_row.name_edit.text() == Path(sample).name, \
-        "output name defaults to the first PDF's filename"
 
-    # a second file: rows stay in sync and stay draggable
+    # add files while in merge mode -> only merge queue changes
     other = Path(tempfile.gettempdir()) / "txtwm.pdf"
     if not other.exists():
         other = Path(sample)
-    window.add_paths([other])
+    window.add_paths([Path(sample), other])
     app.processEvents()
-    assert window.merge_rows.count() == len(window._paths)
+    assert window.merge_rows.count() == 2
+    assert len(window._paths) == wm_count, "watermark queue untouched by merge adds"
+    assert window.file_list.details(0).get("name") == wm_name
+    assert window.merge_out_row.name_edit.text() == Path(sample).name, \
+        "merge output name defaults to first merge PDF"
+
+    # reorder affects merge only
     order = window.merge_rows.order()
     window.merge_rows._reorder_to(order[0], window.merge_rows.count())
     app.processEvents()
     assert window.merge_rows.order()[-1] == order[0], "rows reorder"
+    assert window._paths[0] == Path(sample), "watermark order untouched"
 
     # merging writes the prefixed file into the merged folder
     target = window._merged_output_path()
@@ -136,12 +148,13 @@ def main() -> int:
     assert target.parent.name == "Merged pdf", "separate merged folder"
 
     # preview icon: the divider button opens the merged file's preview
-    window._toggle_merge_mode()
-    window._toggle_merge_mode()
     window._show_merged_preview()
     app.processEvents()
     assert not window._merge_mode, "preview leaves merge view"
     assert window.doc_label.text(), "merged file shown in the title bar"
+    # watermark queue still intact after merge/preview
+    assert len(window._paths) == wm_count
+    assert window.file_list.details(0).get("name") == wm_name
 
     window._exit_merge_mode()
     app.processEvents()

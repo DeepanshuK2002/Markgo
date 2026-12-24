@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-  <g transform="translate(2 3)" stroke="#F74F4F" stroke-width="2" fill="none" stroke-linecap="round">
-    <path d="M4 4 L20 20" />
-    <path d="M20 4 L4 20" />
+<?xml version="1.0" encoding="utf-8"?>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g>
+    <path d="M0 0L8 8" fill="none" stroke-width="2" stroke="#F74F4F" stroke-linecap="round" stroke-linejoin="round" transform="translate(5.5 11.5)" />
+    <path d="M18.999573 18.000072C18.999573 18.000072 5.9995728 18.000072 5.9995728 18.000072C5.4669604 18.001289 4.955863 17.790012 4.5795727 17.413073C4.5795727 17.413073 0.58557272 13.414072 0.58557272 13.414072C-0.19519091 12.633073 -0.19519091 11.367072 0.58557296 10.586073C0.58557296 10.586073 10.585573 0.58607292 10.585573 0.58607292C10.96067 0.21082497 11.469501 0 12.000073 0C12.530647 0 13.039477 0.21082497 13.414574 0.58607316C13.414574 0.58607316 19.413574 6.5860729 19.413574 6.5860729C20.194338 7.3670721 20.194338 8.6330729 19.413574 9.414072C19.413574 9.414072 10.833572 18.000072 10.833572 18.000072" fill="none" stroke-width="1.5" stroke="#A1A1AA" stroke-linecap="round" stroke-linejoin="round" transform="translate(2 3)" />
   </g>
 </svg>

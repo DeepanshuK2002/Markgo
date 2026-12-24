@@ -763,6 +763,7 @@ class MainWindow(QMainWindow):
         self._analyses: dict[Path, DocumentAnalysis] = {}
         self._merge_mode = False
         self._merge_dir: Optional[Path] = None
+        self._merge_paths: list[Path] = []
         saved_output = self._settings.value("output/dir", "", type=str)
         self._output_dir: Optional[Path] = (
             Path(saved_output) if saved_output else self._default_output_dir())
@@ -898,18 +899,38 @@ class MainWindow(QMainWindow):
         self._splitter.setSizes([860, 440])
         content_layout.addWidget(self._splitter, 1)
 
-        # merge left pane: big dashed drop zone on top, row list below
+        # merge left pane: dashed border (5% inset), instruction text,
+        # centred small Add-PDFs button, then the reorderable rows
         self.merge_left = QWidget()
         self.merge_left.setObjectName("mergeLeft")
         left_layout = QVBoxLayout(self.merge_left)
-        left_layout.setContentsMargins(24, 20, 24, 20)
-        left_layout.setSpacing(12)
-        left_layout.addWidget(self.merge_drop_zone)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(0)
+
+        self.merge_drop_zone.setObjectName("mergeDropZone")
+        inner = QVBoxLayout(self.merge_drop_zone)
+        # 5% boundary on all sides (percentage of the pane)
+        inner.setContentsMargins(40, 36, 40, 36)
+        inner.setSpacing(12)
+
+        drop_hint = QLabel("Drop more than one PDF file here, or select PDFs")
+        drop_hint.setObjectName("mergeDropHint")
+        drop_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        drop_hint.setWordWrap(True)
+        inner.addWidget(drop_hint)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
         self.merge_add_btn = Push3DButton("Add PDFs")
-        self.merge_add_btn.clicked.connect(self._choose_files)
-        left_layout.addWidget(self.merge_add_btn)
-        left_layout.addWidget(self.merge_rows)
-        left_layout.addStretch(1)
+        self.merge_add_btn.setFixedWidth(150)
+        self.merge_add_btn.clicked.connect(self._choose_merge_files)
+        btn_row.addWidget(self.merge_add_btn)
+        btn_row.addStretch(1)
+        inner.addLayout(btn_row)
+
+        inner.addSpacing(8)
+        inner.addWidget(self.merge_rows, 1)
+        left_layout.addWidget(self.merge_drop_zone, 1)
 
         # ---- settings menu (gear) ---------------------------------------
         self._build_settings_menu()
@@ -1501,8 +1522,18 @@ class MainWindow(QMainWindow):
 
     def _choose_files(self) -> None:
         names, _ = QFileDialog.getOpenFileNames(self, "Add PDFs", "", "PDF files (*.pdf)")
+        if not names:
+            return
+        paths = [Path(n) for n in names]
+        if self._merge_mode:
+            self._add_merge_paths(paths)
+        else:
+            self.add_paths(paths)
+
+    def _choose_merge_files(self) -> None:
+        names, _ = QFileDialog.getOpenFileNames(self, "Add PDFs", "", "PDF files (*.pdf)")
         if names:
-            self.add_paths([Path(n) for n in names])
+            self._add_merge_paths([Path(n) for n in names])
 
     @staticmethod
     def _default_output_dir() -> Path:
@@ -1537,6 +1568,10 @@ class MainWindow(QMainWindow):
         self.file_list.setVisible(self.file_list.count() > 0)
 
     def add_paths(self, paths: list[Path]) -> None:
+        # Merge mode has its own independent queue/state.
+        if self._merge_mode:
+            self._add_merge_paths(paths)
+            return
         added = 0
         limited = False
         for path in list(paths):
@@ -1567,8 +1602,35 @@ class MainWindow(QMainWindow):
             self._update_table_visibility()
             if self.file_list.current_index() < 0:
                 self.file_list.select(0)
-        if self._merge_mode:
-            self._sync_merge_rows()
+
+    def _add_merge_paths(self, paths: list[Path]) -> None:
+        """Add PDFs to the merge queue only (no watermark state touched)."""
+        added = 0
+        limited = False
+        for path in list(paths):
+            if added >= self.max_import:
+                limited = True
+                break
+            path = Path(path).expanduser().resolve()
+            if path.suffix.lower() != ".pdf" or not path.exists():
+                continue
+            if path in self._merge_paths:
+                continue
+            try:
+                pages = page_count(path)
+            except Exception:
+                pages = None
+            size = human_size(path.stat().st_size) if path.exists() else "-"
+            self.merge_rows.add(path, str(pages or "-"), size)
+            self._merge_paths.append(path)
+            added += 1
+        if limited:
+            QToolTip.showText(
+                self.merge_add_btn.mapToGlobal(self.merge_add_btn.rect().center()),
+                f"You can add up to {self.max_import} PDFs at a time.",
+                self.merge_add_btn)
+        if added:
+            self._sync_merge_output_name()
 
     def _remove_selected(self) -> None:
         self._remove_rows(self._selected_rows())
@@ -1871,8 +1933,7 @@ class MainWindow(QMainWindow):
         self.clean_btn.setText("Merge PDFs")
         # the left divider becomes the preview icon
         self._update_divider_button()
-        self._sync_merge_rows()
-        self._sync_merge_output_name()
+        self._refresh_merge_rows()
 
     def _exit_merge_mode(self) -> None:
         if not self._merge_mode:
@@ -1886,10 +1947,13 @@ class MainWindow(QMainWindow):
         self.merge_out_row.hide()
         self._reset_clean_button()
         self._update_divider_button()
+        # restore watermark preview for the current watermark selection
+        self._refresh_preview()
 
-    def _sync_merge_rows(self) -> None:
+    def _refresh_merge_rows(self) -> None:
+        """Rebuild the merge row list from the merge-only queue."""
         self.merge_rows.clear()
-        for path in self._paths:
+        for path in self._merge_paths:
             try:
                 pages = page_count(path)
             except Exception:
@@ -1898,36 +1962,15 @@ class MainWindow(QMainWindow):
             self.merge_rows.add(path, str(pages or "-"), size)
         self._sync_merge_output_name()
 
-    def _rebuild_file_list_rows(self) -> None:
-        self.file_list.clear()
-        for path in self._paths:
-            try:
-                pages = page_count(path)
-            except Exception:
-                pages = None
-            size = human_size(path.stat().st_size) if path.exists() else "-"
-            self.file_list.add(
-                name=path.name, pages=str(pages or "-"), size=size)
-            if path in self._analyses:
-                analysis = self._analyses[path]
-                index = self.file_list.count() - 1
-                self.file_list.set_details(
-                    index,
-                    name=path.name,
-                    pages=str(analysis.pages or "-"),
-                    size=human_size(analysis.size_bytes),
-                    watermarks=analysis.summary())
-
     def _merge_order_changed(self, order: list[int]) -> None:
         paths = [self.merge_rows.path_at(i) for i in order]
         paths = [p for p in paths if p is not None]
-        if paths != self._paths:
-            self._paths = paths
-            self._rebuild_file_list_rows()
+        # merge order is independent; never touch the watermark queue
+        self._merge_paths = paths
         self._sync_merge_output_name()
 
     def _merge_paths_dropped(self, paths: list[Path]) -> None:
-        self.add_paths(paths)
+        self._add_merge_paths(paths)
 
     def _merge_choose_output_folder(self) -> None:
         start = str(self._merge_dir or Path.home())
@@ -1937,13 +1980,14 @@ class MainWindow(QMainWindow):
             self._merge_dir = Path(folder)
 
     def _sync_merge_output_name(self) -> None:
-        if not self.merge_out_row.name_edit.text().strip() and self._paths:
-            self.merge_out_row.name_edit.setText(self._paths[0].name)
+        # Default to the first merge PDF's name; never read watermark state.
+        if not self.merge_out_row.name_edit.text().strip() and self._merge_paths:
+            self.merge_out_row.name_edit.setText(self._merge_paths[0].name)
 
     def _merged_output_path(self) -> Path:
         name = self.merge_out_row.name_edit.text().strip()
-        if not name and self._paths:
-            name = self._paths[0].name
+        if not name and self._merge_paths:
+            name = self._merge_paths[0].name
         if not name:
             name = "merged"
         if not name.lower().endswith(".pdf"):
@@ -1952,7 +1996,7 @@ class MainWindow(QMainWindow):
         return Path(base) / f"Merged {name}"
 
     def _merge_clicked(self) -> None:
-        paths = self.merge_rows.paths()
+        paths = list(self._merge_paths)
         if not paths:
             self._show_warning("Add at least one PDF first.")
             return
@@ -1966,7 +2010,7 @@ class MainWindow(QMainWindow):
         self._show_warning(f"Merged {len(paths)} PDF(s) -> {target.name}")
 
     def _show_merged_preview(self) -> None:
-        paths = self.merge_rows.paths()
+        paths = list(self._merge_paths)
         if not paths:
             self._show_warning("Add at least one PDF first.")
             return

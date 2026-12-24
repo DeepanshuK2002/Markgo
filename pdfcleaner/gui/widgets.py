@@ -1612,7 +1612,11 @@ def first_page_thumb(path, width: int = 44, height: int = 44) -> Optional[QPixma
 
 
 class MergeDropZone(QWidget):
-    """Big dashed rounded drop zone for adding PDFs to the merge."""
+    """Big dashed rounded drop zone for adding PDFs to the merge.
+
+    Paints a dashed border inset by 5% of the widget on every side, so the
+    whole merge pane reads as a drop target without a filled background.
+    """
 
     pathsDropped = Signal(list)
 
@@ -1639,32 +1643,22 @@ class MergeDropZone(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.rect()
+        # 5% margin to all sides
+        inset_x = max(12, int(r.width() * 0.05))
+        inset_y = max(12, int(r.height() * 0.05))
+        frame = QRectF(r).adjusted(inset_x, inset_y, -inset_x, -inset_y)
+
         color = QColor(theme.current_palette()["secondary"])
         color.setAlphaF(0.45)
-        pen = QPen(color, 1)
+        pen = QPen(color, 1.2)
         pen.setStyle(Qt.PenStyle.CustomDashLine)
-        pen.setDashPattern([3.0, 3.0])
+        pen.setDashPattern([4.0, 3.0])
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(
-            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-            self.RADIUS, self.RADIUS)
-        painter.end()
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        p = theme.current_palette()
-        painter.setFont(_font(14, 500))
-        painter.setPen(QColor(p["primary"]))
-        metrics = QFontMetrics(painter.font())
-        title = "Drop PDFs here"
-        hint = "Select PDFs or drop them here"
-        total = metrics.horizontalAdvance(title) + metrics.horizontalAdvance(hint) + 24
-        x = max(0, (self.width() - total) // 2)
-        y = max(0, (self.height() // 2) - metrics.height() // 2)
-        painter.drawText(QRect(x, y, total, metrics.height()), Qt.AlignmentFlag.AlignCenter, title)
-        y += metrics.height() + 2
-        painter.drawText(QRect(x, y, total, metrics.height()), Qt.AlignmentFlag.AlignCenter, hint)
+        painter.drawRoundedRect(frame.adjusted(0.5, 0.5, -0.5, -0.5),
+                                self.RADIUS, self.RADIUS)
         painter.end()
 
 
@@ -1858,7 +1852,12 @@ class MergeRowList(QWidget):
 
 
 class MergeOutputRow(QWidget):
-    """Output name field plus a folder button for the merged PDF."""
+    """Output name field plus a folder button for the merged PDF.
+
+    Layout: "Output name" label with the folder icon in line on the right
+    (bare icon, no background or border, accent glow on hover), and the
+    rounded name field below the label.
+    """
 
     nameChanged = Signal(str)
     folderRequested = Signal()
@@ -1866,15 +1865,102 @@ class MergeOutputRow(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("mergeOutputRow")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        label = QLabel("Output name:")
-        row.addWidget(label)
-        self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("Merged PDF name")
-        row.addWidget(self.name_edit, 1)
-        self.folder_btn = QPushButton()
-        self.folder_btn.setIcon(QIcon(folder_icon(16, "#A1A1AA")))
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(6)
+
+        # label row: "Output name" on the left, folder icon in line on the right
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(8)
+        label = QLabel("Output name")
+        label.setObjectName("mergeOutputLabel")
+        head.addWidget(label)
+        head.addStretch(1)
+        self.folder_btn = _GlowIconLabel(
+            str(theme.asset_path("assets", "icons", "folder.svg")))
         self.folder_btn.setToolTip("Choose output folder")
-        self.folder_btn.clicked.connect(self.folderRequested.emit)
-        row.addWidget(self.folder_btn)
+        self.folder_btn.folderClicked.connect(self.folderRequested.emit)
+        head.addWidget(self.folder_btn)
+        col.addLayout(head)
+
+        # the name field below the label
+        self.name_edit = QLineEdit()
+        self.name_edit.setObjectName("mergeNameEdit")
+        self.name_edit.setPlaceholderText("Merged PDF name")
+        self.name_edit.textChanged.connect(self.nameChanged.emit)
+        col.addWidget(self.name_edit)
+
+
+class _GlowIconLabel(QWidget):
+    """Bare icon button: no background or border, a soft accent glow on hover.
+
+    Painted by hand so nothing but the glyph itself is drawn - the glow
+    stays inside the widget and never shifts the icon.
+    """
+
+    folderClicked = Signal()
+
+    SIZE = 20
+    ICON = 14
+    GROW_STEPS = ((3.0, 0.06), (1.5, 0.10), (0.0, 0.16))
+
+    def __init__(self, icon_path: str, parent=None):
+        super().__init__(parent)
+        self._icon = QIcon(icon_path)
+        self._glow = 0.0
+        self._hover = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(theme.MOTION["duration"])
+        self._anim.setEasingCurve(theme.MOTION["easing"])
+        self._anim.valueChanged.connect(self._set_glow)
+
+    def _set_glow(self, value) -> None:
+        self._glow = float(value)
+        self.update()
+
+    def _animate(self, target: float) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._glow)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        self._hover = True
+        self._animate(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._hover = False
+        self._animate(0.0)
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self.rect().contains(event.position().toPoint())):
+            self.folderClicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # soft concentric glow behind the icon, nothing else
+        if self._glow > 0.01:
+            painter.setPen(Qt.PenStyle.NoPen)
+            base = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+            for grow, alpha in self.GROW_STEPS:
+                rect = base.adjusted(-grow, -grow, grow, grow)
+                color = QColor(235, 91, 0)  # brand accent #EB5B00
+                color.setAlphaF(alpha * self._glow)
+                painter.setBrush(color)
+                painter.drawRoundedRect(rect, 7, 7)
+        size = int(self.ICON * self.devicePixelRatioF())
+        pix = self._icon.pixmap(size, size)
+        pix.setDevicePixelRatio(self.devicePixelRatioF())
+        if self._hover:
+            pix = _tinted(pix, "#FF7A1F")
+        painter.drawPixmap((self.width() - self.ICON) // 2,
+                           (self.height() - self.ICON) // 2, pix)
+        painter.end()

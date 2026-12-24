@@ -331,6 +331,22 @@ def stylesheet(dark: bool = False) -> str:
         padding: 3px 6px;
         font-size: {TYPE['callout']}px;
     }}
+    QLabel#mergeOutputLabel {{
+        color: {p['secondary']};
+        font-size: {TYPE['callout']}px;
+        font-weight: 500;
+    }}
+    QLineEdit#mergeNameEdit {{
+        background: {p['quinary']};
+        border: 1px solid {p['border']};
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-size: {TYPE['body']}px;
+    }}
+    QLineEdit#mergeNameEdit:focus {{
+        border: 1px solid {p['key']};
+        background: {p['secondary_bg'] if 'secondary_bg' in p else p['quinary']};
+    }}
     QLabel#hint {{
         color: {p['tertiary']};
         font-size: {TYPE['callout']}px;
