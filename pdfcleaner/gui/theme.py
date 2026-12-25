@@ -395,14 +395,14 @@ def stylesheet(dark: bool = False) -> str:
         color: {p['red']};
     }}
     QPushButton#mergeCardEye {{
-        background: color-mix(in srgb, {p['elevated']} 78%, transparent);
-        border: 1px solid {p['border']};
-        border-radius: 7px;
+        background: transparent;
+        border: none;
+        border-radius: 0;
         padding: 0;
     }}
     QPushButton#mergeCardEye:hover {{
-        background: {p['active']};
-        border-color: {p['key']};
+        background: transparent;
+        border: none;
     }}
     QLabel#mergeCardPos {{
         color: {p['key']};
@@ -465,11 +465,16 @@ def stylesheet(dark: bool = False) -> str:
 
     QToolButton#shiftBtn {{
         background: transparent;
-        border: none;
-        border-radius: 6px;
-        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        padding: 5px;
     }}
-    QToolButton#shiftBtn:hover {{ background: transparent; }}
+    QToolButton#shiftBtn:hover {{
+        background: {p['hover']};
+        border: 1px solid {p['border']};
+        border-radius: 14px;
+        padding: 2px;
+    }}
     QToolButton#shiftBtn:focus {{ border: 1px solid {p['focus']}; }}
     QToolButton#shiftBtn:disabled {{ background: transparent; }}
 

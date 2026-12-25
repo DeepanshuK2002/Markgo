@@ -1,7 +1,6 @@
 """Reusable widgets: drop area, file queue and the before/after comparison."""
 from __future__ import annotations
 
-import html
 from pathlib import Path
 from typing import Optional
 
@@ -10,13 +9,13 @@ from PySide6.QtCore import (
     QSize, Qt, QTimer, QThreadPool, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QCursor, QDrag, QFont, QFontMetrics, QIcon,
+    QBrush, QColor, QDrag, QFont, QFontMetrics, QIcon,
     QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
     QAbstractButton, QFrame, QGraphicsOpacityEffect, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy,
-    QToolTip, QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget,
 )
 
 from . import theme
@@ -458,7 +457,7 @@ class _RowMenu(QWidget):
     takeToWatermarkRequested = Signal()
     selectRequested = Signal()
 
-    WIDTH = 180
+    WIDTH = 220
 
     def __init__(self, parent=None, download_enabled: bool = False,
                  selected: bool = False, take_to_watermark: bool = False):
@@ -489,6 +488,50 @@ class _RowMenu(QWidget):
         for text, color, signal, enabled in items:
             item = _RowMenuItem(text, color)
             item.set_enabled(enabled)
+            item.triggered.connect(signal)
+            item.triggered.connect(self.close)
+            layout.addWidget(item)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme.current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(p["border"]), 1))
+        painter.setBrush(QColor(p["elevated"]))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 8, 8)
+        painter.end()
+
+    def popup(self, pos: QPoint) -> None:
+        self.adjustSize()
+        self.move(pos)
+        self.show()
+
+
+class _HeaderMoreMenu(QWidget):
+    """Header vertical-3-dot dropdown: Delete selected / Merge selected."""
+
+    deleteSelectedRequested = Signal()
+    mergeSelectedRequested = Signal()
+
+    WIDTH = 180
+
+    def __init__(self, has_selection: bool = False, parent=None):
+        super().__init__(
+            parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setFixedWidth(self.WIDTH)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(0)
+        p = theme.current_palette()
+        for text, color, signal in (
+            ("Delete selected", p["red"], self.deleteSelectedRequested),
+            ("Merge selected", p["primary"], self.mergeSelectedRequested),
+        ):
+            item = _RowMenuItem(text, color)
+            item.set_enabled(has_selection)
             item.triggered.connect(signal)
             item.triggered.connect(self.close)
             layout.addWidget(item)
@@ -657,6 +700,7 @@ class FileList(QWidget):
     openDownloadRequested = Signal(int)
     takeToWatermarkRequested = Signal(int)
     deleteSelectedRequested = Signal()
+    mergeSelectedRequested = Signal()
     HEADER_H = 36
     ROW_H = 40
     FILE_RATIO = 0.43
@@ -665,21 +709,17 @@ class FileList(QWidget):
     SNO_W = 36
     MIN_ROWS = 4
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, header_more: bool = True):
         super().__init__(parent)
         self._items: list[dict] = []
         self._selected: set[int] = set()
         self._anchor = 0
         self._hover = -1
-        self._hover_delete = False
+        self._hover_more = False
+        self._header_more = header_more
         self._selection_mode = False
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
-        self._tip_timer = QTimer(self)
-        self._tip_timer.setSingleShot(True)
-        self._tip_timer.setInterval(2500)
-        self._tip_timer.timeout.connect(self._show_tip)
-        self._pending_tip = ""
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.setMinimumHeight(self.HEADER_H + self.MIN_ROWS * self.ROW_H)
 
@@ -787,7 +827,7 @@ class FileList(QWidget):
         return QRect(self.width() - self.ACTION_W + 2,
                      (self.HEADER_H - 24) // 2, 24, 24)
 
-    def _header_delete_rect(self) -> QRect:
+    def _header_more_rect(self) -> QRect:
         return QRect(self.width() - self.ACTION_W + 26,
                      (self.HEADER_H - 24) // 2, 24, 24)
 
@@ -818,18 +858,27 @@ class FileList(QWidget):
         painter.drawPath(tick)
 
     def _paint_header_actions(self, painter: QPainter) -> None:
-        if not self._selection_mode:
-            return
-        self._draw_checkbox(painter, self._header_check_rect(),
-                            self._all_selected())
         p = theme.current_palette()
-        color = p["red"] if self._hover_delete else p["secondary"]
-        pix = _tinted(
-            QIcon(str(theme.asset_path("assets", "icons", "trash.svg"))
-                  ).pixmap(14, 14), color)
-        hit = self._header_delete_rect()
-        painter.drawPixmap(hit.center().x() - pix.width() // 2,
-                           hit.center().y() - pix.height() // 2 + 3, pix)
+        if self._selection_mode:
+            self._draw_checkbox(painter, self._header_check_rect(),
+                                self._all_selected())
+        if not self._header_more:
+            return
+        # vertical 3-dot "more" dropdown in the header (no delete icon)
+        hit = self._header_more_rect()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(p["primary"] if self._hover_more
+                                else p["secondary"]))
+        cx = hit.center().x()
+        cy = hit.center().y()
+        for dy in (-5, 0, 5):
+            painter.drawEllipse(QPoint(cx, cy + dy), 1.4, 1.4)
+
+    def _show_header_more_menu(self, pos: QPoint) -> None:
+        menu = _HeaderMoreMenu(bool(self._selected), self)
+        menu.deleteSelectedRequested.connect(self.deleteSelectedRequested)
+        menu.mergeSelectedRequested.connect(self.mergeSelectedRequested)
+        menu.popup(self.mapToGlobal(pos))
 
     def _paint_row_actions(self, painter: QPainter, index: int, top: int) -> None:
         p = theme.current_palette()
@@ -1005,68 +1054,25 @@ class FileList(QWidget):
             self._paint_row_actions(painter, index, top)
         painter.end()
 
-    def _tooltip_at(self, y: int) -> str:
-        row = self._row_at(y)
-        if row < 0:
-            return ""
-        item = self._items[row]
-        p = theme.current_palette()
-        name = html.escape(str(item["name"]))
-        meta = html.escape(f"{item['pages']} pages · {item['size']}")
-        status = str(item.get("status", "Queued"))
-        status_color = self._status_colors(status)[1].name()
-        lines = [
-            f'<div style="font-size:13px; font-weight:600;">{name}</div>',
-            f'<div style="color:{p["secondary"]};">{meta}</div>',
-        ]
-        findings = [part.strip()
-                    for part in str(item.get("watermarks", "")).split(",")
-                    if part.strip() and part.strip() != "-"]
-        if findings:
-            lines.append(
-                f'<div style="color:{p["secondary"]};">'
-                + "<br>".join(html.escape(f) for f in findings) + "</div>")
-        if item.get("message"):
-            lines.append(
-                f'<div style="color:{p["tertiary"]};">'
-                f'{html.escape(str(item["message"]))}</div>')
-        lines.append(
-            f'<div style="color:{status_color};">{html.escape(status)}</div>')
-        return "".join(lines)
-
     # ------------------------------------------------------------ input
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position().toPoint()
-        text = self._tooltip_at(pos.y())
-        if text != self._pending_tip:
-            self._pending_tip = text
-            self._tip_timer.stop()
-            QToolTip.hideText()
-            if text:
-                self._tip_timer.start()  # only after 2.5 s of hovering
         row = self._row_at(pos.y())
         if row != self._hover:
             self._hover = row
             self.update()
-        hover_delete = (self._selection_mode
-                        and self._header_delete_rect().contains(pos))
-        if hover_delete != self._hover_delete:
-            self._hover_delete = hover_delete
+        hover_more = (self._header_more
+                      and self._header_more_rect().contains(pos))
+        if hover_more != self._hover_more:
+            self._hover_more = hover_more
             self.update()
 
-    def _show_tip(self) -> None:
-        if self._pending_tip:
-            QToolTip.showText(QCursor.pos(), self._pending_tip, self)
-
     def leaveEvent(self, event) -> None:  # noqa: N802
-        self._tip_timer.stop()
-        self._pending_tip = ""
-        QToolTip.hideText()
         if self._hover != -1:
             self._hover = -1
             self.update()
-        if self._hover_delete:
-            self._hover_delete = False
+        if self._hover_more:
+            self._hover_more = False
             self.update()
         super().leaveEvent(event)
 
@@ -1077,8 +1083,8 @@ class FileList(QWidget):
         if self._selection_mode and self._header_check_rect().contains(pos):
             self._toggle_select_all()
             return
-        if self._selection_mode and self._header_delete_rect().contains(pos):
-            self.deleteSelectedRequested.emit()
+        if self._header_more and self._header_more_rect().contains(pos):
+            self._show_header_more_menu(pos)
             return
         row = self._row_at(pos.y())
         if row < 0:
@@ -1758,7 +1764,7 @@ CARD_R = 10                     # card corner radius
 CARD_PAD = 10                   # inner padding around the thumbnail
 # fixed block below the thumb: pad + spacing + name + spacing + meta +
 # spacing + order number + pad
-CARD_TEXT_H = 10 + 9 + 16 + 3 + 14 + 4 + 16 + 10
+CARD_TEXT_H = 10 + 9 + 16 + 3 + 14 + 10
 CARD_H = THUMB_H + CARD_TEXT_H  # card height at the minimum width
 CARD_MIME = "application/x-markgo-merge-card"
 
@@ -1929,8 +1935,9 @@ class PdfCard(QFrame):
         # eye button: open an in-app scrollable PDF preview popup
         self.eye_btn = QPushButton(self.thumb)
         self.eye_btn.setObjectName("mergeCardEye")
-        self.eye_btn.setIcon(QIcon(str(theme.asset_path("assets", "icons", "preview.svg"))))
-        self.eye_btn.setIconSize(QSize(13, 13))
+        self.eye_btn.setIcon(QIcon(str(theme.asset_path(
+            "assets", "icons", "preview-primary.svg"))))
+        self.eye_btn.setIconSize(QSize(16, 16))
         self.eye_btn.setFixedSize(22, 22)
         self.eye_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.eye_btn.setToolTip("Preview PDF")
@@ -1946,18 +1953,21 @@ class PdfCard(QFrame):
         layout.addWidget(self.name_label)
         layout.addSpacing(3)
 
+        # size + pages on the left, merge-order number on the right margin
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(0, 0, 0, 0)
+        meta_row.setSpacing(4)
         meta = QLabel(f"{size}  ·  {pages} pages")
         meta.setObjectName("mergeCardMeta")
         meta.setFixedHeight(14)
-        layout.addWidget(meta)
-        layout.addSpacing(4)
-
-        # sequential merge-order number below the card's content
+        meta_row.addWidget(meta, 1)
         self.pos_label = QLabel("1")
         self.pos_label.setObjectName("mergeCardPos")
-        self.pos_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.pos_label.setFixedHeight(16)
-        layout.addWidget(self.pos_label)
+        self.pos_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.pos_label.setFixedHeight(14)
+        meta_row.addWidget(self.pos_label, 0)
+        layout.addLayout(meta_row)
 
     # ------------------------------------------------------------- sizing
     def set_card_size(self, w: int, h: int) -> None:

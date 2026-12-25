@@ -221,6 +221,35 @@ def main() -> int:
     assert window.clean_btn.text() == "Clean PDFs"
     assert window._splitter.sizes()[1] == right_wm, "sidebar width restored"
 
+    # plus-circle add-more button: visible only after at least one file
+    assert window.add_circle_btn.isVisible(), "plus-circle shown with files"
+    assert window.add_circle_btn.y() > window.shift_btn.y(), "below sidebar icons"
+    window._remove_rows(list(range(window.file_list.count())))
+    app.processEvents()
+    assert not window.add_circle_btn.isVisible(), "plus-circle hidden when empty"
+
+    # header vertical 3-dot menu: Delete selected / Merge selected
+    window.add_paths([Path(sample), other])
+    app.processEvents()
+    assert hasattr(window.file_list, "_header_more_rect"), "header 3-dot button"
+    assert not hasattr(window.file_list, "_header_delete_rect"), "no header delete icon"
+    from pdfcleaner.gui.widgets import _HeaderMoreMenu, _RowMenuItem
+    menu = _HeaderMoreMenu(True, window.file_list)
+    assert [i._text for i in menu.findChildren(_RowMenuItem)] == [
+        "Delete selected", "Merge selected"]
+    menu.close()
+    for item_id in list(window.merge_grid.order()):
+        window.merge_grid.remove(item_id)
+    app.processEvents()
+    window.file_list.select(0)
+    window._merge_selected_files()
+    app.processEvents()
+    assert window._merge_mode, "Merge selected navigates to merge page"
+    assert window.merge_grid.paths() == [Path(sample).resolve()], \
+        "only selected PDF sent to merge"
+    window._exit_merge_mode()
+    app.processEvents()
+
     # frame roundness: square while maximized, rounded while windowed
     root = window.centralWidget()
     window._set_frame_rounded(True)
