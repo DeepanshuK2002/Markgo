@@ -1126,7 +1126,7 @@ class MainWindow(QMainWindow):
         self.add_circle_btn.setObjectName("dividerBtn")
         self.add_circle_btn.setFixedSize(30, 30)
         self.add_circle_btn.setIcon(self._icon("plus.svg"))
-        self.add_circle_btn.setIconSize(QSize(18, 18))
+        self.add_circle_btn.setIconSize(QSize(22, 22))
         self.add_circle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_circle_btn.setToolTip("Add more PDFs")
         self.add_circle_btn.clicked.connect(self._choose_files)

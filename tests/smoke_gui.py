@@ -225,6 +225,8 @@ def main() -> int:
     # plus add-more button: visible only after at least one file
     assert window.add_circle_btn.isVisible(), "plus shown with files"
     assert not window.add_circle_btn.icon().isNull(), "plus icon loaded"
+    assert window.add_circle_btn.iconSize().width() > \
+        window.divider_btn.iconSize().width(), "plus icon slightly enlarged"
     assert window.add_circle_btn.y() > window.shift_btn.y(), "below sidebar icons"
     assert (window.add_circle_btn.objectName()
             == window.divider_btn.objectName()), "same hover as sidebar collapse"
