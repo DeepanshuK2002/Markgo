@@ -29,7 +29,10 @@ def main() -> int:
     window.show()
     app.processEvents()
 
-    sample = next(iter(glob.glob(os.path.expanduser("~/OneDrive/Desktop/03_Prelims*"))))
+    candidates = (glob.glob(os.path.expanduser("~/OneDrive/Desktop/03_Prelims*"))
+                  + glob.glob(os.path.expanduser("~/OneDrive/Desktop/*.pdf"))
+                  + glob.glob(os.path.expanduser("~/pdfwm/*.pdf")))
+    sample = next(p for p in candidates if Path(p).is_file())
     window.add_paths([Path(sample)])
     deadline = time.time() + 120
     while (window._preview_worker is not None and window._preview_worker.isRunning()
@@ -183,7 +186,52 @@ def main() -> int:
     assert window.warning_label.text() == "Already present", "no duplicate output"
     assert window.merge_result_list.count() == 1
 
-    # eye button on a card: scrollable full-PDF popup stays in merge mode
+    # card 3-dot menu: Select / Preview / Info
+    from pdfcleaner.gui.widgets import _CardMenu, _InfoPopup
+    first_id = window.merge_grid.order()[0]
+    first_card = window.merge_grid._cards[first_id]
+    assert not hasattr(first_card, "eye_btn"), "eye icon removed from card"
+    assert first_card.dots_btn.isVisible(), "primary 3 vertical dots on card"
+    assert not window.merge_trash_btn.isVisible(), "trash hidden before selecting"
+    first_card.dots_btn.click()
+    app.processEvents()
+    card_menu = next(m for m in window.findChildren(_CardMenu) if m.isVisible())
+    assert [c._text for c in card_menu.findChildren(
+        type(card_menu.layout().itemAt(0).widget()))] == \
+        ["Select", "Preview", "Info"], "3 card options"
+    # Select -> multi-select mode; trash appears below the + icon
+    card_menu.layout().itemAt(0).widget().mouseReleaseEvent(
+        QMouseEvent(QMouseEvent.Type.MouseButtonRelease, QPoint(5, 5),
+                    Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier))
+    app.processEvents()
+    assert window.merge_grid.is_selection_mode(), "card Select enters selection mode"
+    assert window.merge_trash_btn.isVisible(), "trash appears below + icon"
+    assert window.merge_trash_btn.x() == window.add_circle_btn.x()
+    assert window.merge_trash_btn.y() == window.add_circle_btn.y() + 38
+    # Info popup includes the current PDF location
+    first_card.dots_btn.click()
+    app.processEvents()
+    card_menu = next(m for m in window.findChildren(_CardMenu) if m.isVisible())
+    card_menu.layout().itemAt(2).widget().mouseReleaseEvent(
+        QMouseEvent(QMouseEvent.Type.MouseButtonRelease, QPoint(5, 5),
+                    Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier))
+    app.processEvents()
+    info_popup = next((p for p in window.findChildren(_InfoPopup)
+                       if p.isVisible()), None)
+    assert info_popup is not None, "card Info popup opens"
+    info_texts = [l.text() for l in info_popup.findChildren(QLabel)]
+    assert "Location" in info_texts and any(
+        str(window.merge_grid.path_at(first_id)) in t for t in info_texts), \
+        "info popup shows current location"
+    info_popup.close()
+    app.processEvents()
+    window.merge_grid.clear_selection()
+    app.processEvents()
+    assert not window.merge_trash_btn.isVisible(), "trash hides after deselect"
+
+    # card 3-dot Preview: scrollable full-PDF popup stays in merge mode
     first_id = window.merge_grid.order()[0]
     # build the preview dialog directly to avoid a blocking modal loop
     from pdfcleaner.gui.main_window import _MergePreviewDialog
@@ -248,7 +296,8 @@ def main() -> int:
     assert window.drop_header.isVisible()
     assert window.clean_btn.text() == "Clean PDFs"
     assert window._splitter.sizes()[1] == right_wm, "sidebar width restored"
-    # icons never jump to the left margin across repeated mode switches
+    # watermark icons on the left margin; merge icons on the right margin;
+    # they never jump across repeated mode switches
     for _ in range(3):
         window._toggle_merge_mode()
         app.processEvents()
@@ -256,8 +305,7 @@ def main() -> int:
                 >= window._splitter.widget(0).width() - 20), "right margin in merge"
         window._toggle_merge_mode()
         app.processEvents()
-        assert (window.divider_btn.x() + window.divider_btn.width()
-                >= window._splitter.widget(0).width() - 20), "right margin in watermark"
+        assert window.divider_btn.x() <= 20, "left margin in watermark"
 
     # plus add-more button: visible only after at least one file
     assert window.add_circle_btn.isVisible(), "plus shown with files"
@@ -267,11 +315,13 @@ def main() -> int:
     assert window.add_circle_btn.y() > window.shift_btn.y(), "below sidebar icons"
     assert (window.add_circle_btn.objectName()
             == window.divider_btn.objectName()), "same hover as sidebar collapse"
-    left_pane = window._splitter.widget(0).width()
-    assert (window.divider_btn.x() + window.divider_btn.width() >= left_pane - 20
+    # sort is merge-only: no vertical gap reserved for it on the watermark page
+    assert (window.add_circle_btn.y() - (window.shift_btn.y() + window.shift_btn.height())
+            == 8), "no sort-space gap on the watermark page"
+    assert (window.divider_btn.x() <= 20
             and window.shift_btn.x() == window.divider_btn.x()
             and window.add_circle_btn.x() == window.divider_btn.x()), \
-        "watermark icons pinned to the right margin"
+        "watermark icons pinned to the left margin"
     window._remove_rows(list(range(window.file_list.count())))
     app.processEvents()
     assert not window.add_circle_btn.isVisible(), "plus hidden when empty"

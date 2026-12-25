@@ -990,6 +990,8 @@ class MainWindow(QMainWindow):
         # card size/row changes must recheck the grid's scroll extent
         self.merge_grid.layoutChanged.connect(self._sync_merge_scroll)
         self.merge_grid.previewRequested.connect(self._preview_merge_card)
+        self.merge_grid.infoRequested.connect(self._show_merge_card_info)
+        self.merge_grid.selectionChanged.connect(self._update_merge_trash_button)
         self.merge_out_row = MergeOutputRow()
         self.merge_out_row.folderRequested.connect(self._merge_choose_output_folder)
         self._merge_dir = self._default_merge_dir()
@@ -1224,6 +1226,18 @@ class MainWindow(QMainWindow):
         self.add_circle_btn.clicked.connect(self._choose_files)
         self.add_circle_btn.hide()
         self.add_circle_btn.raise_()
+
+        # trash icon: only while multi-selecting merge cards, below the + icon
+        self.merge_trash_btn = _GlowButton(content)
+        self.merge_trash_btn.setObjectName("dividerBtn")
+        self.merge_trash_btn.setFixedSize(30, 30)
+        self.merge_trash_btn.setIcon(self._icon("trash-danger.svg"))
+        self.merge_trash_btn.setIconSize(QSize(18, 18))
+        self.merge_trash_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.merge_trash_btn.setToolTip("Remove selected PDFs")
+        self.merge_trash_btn.clicked.connect(self._on_merge_trash_clicked)
+        self.merge_trash_btn.hide()
+        self.merge_trash_btn.raise_()
         self._splitter.installEventFilter(self)
         self._splitter.splitterMoved.connect(lambda *_: self._position_divider_button())
 
@@ -1732,6 +1746,7 @@ class MainWindow(QMainWindow):
         self._update_shift_button()
         self._update_sort_button()
         self._update_add_circle_button()
+        QTimer.singleShot(0, self._position_divider_button)
 
     def _update_shift_button(self) -> None:
         """Grey out the shift icon until a handoff is actually possible."""
@@ -1783,7 +1798,28 @@ class MainWindow(QMainWindow):
         btn.setVisible(show)
         btn.setToolTip(tip)
         btn.raise_()
+        self._update_merge_trash_button()
+
+    def _update_merge_trash_button(self) -> None:
+        """Trash appears below + only while merge cards are multi-selected."""
+        btn = getattr(self, "merge_trash_btn", None)
+        grid = getattr(self, "merge_grid", None)
+        if btn is None or grid is None:
+            return
+        count = len(grid.selected_ids())
+        show = bool(getattr(self, "_merge_mode", False)) and \
+            grid.is_selection_mode() and count > 0
+        btn.setVisible(show)
+        btn.setToolTip(f"Remove {count} selected PDF{'s' if count != 1 else ''}")
+        btn.raise_()
         self._position_divider_button()
+
+    def _on_merge_trash_clicked(self) -> None:
+        removed = self.merge_grid.remove_selected()
+        if removed:
+            self._show_warning(
+                f"Removed {len(removed)} PDF{'s' if len(removed) != 1 else ''} "
+                "from merge.")
 
     def _cycle_merge_sort(self) -> None:
         """Merge-only sort cycle: name -> time -> default (repeat)."""
@@ -1825,6 +1861,27 @@ class MainWindow(QMainWindow):
         # in both modes this is the sidebar toggle; merge previews live on cards
         self._toggle_sidebar()
 
+    def _show_merge_card_info(self, item_id: int) -> None:
+        """Info popup for a merge card, including its current file location."""
+        item = self.merge_grid.item(item_id)
+        if item is None:
+            return
+        popup = _InfoPopup({
+            "name": item.get("name", ""),
+            "pages": item.get("pages", "-"),
+            "size": item.get("size", "-"),
+            "status": "Queued for merge",
+            "location": str(item.get("path") or ""),
+            "renameable": False,
+        }, self)
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        popup.destroyed.connect(lambda: (scrim.hide(), scrim.deleteLater()))
+        popup.adjustSize()
+        popup.popup(self.mapToGlobal(QPoint(
+            max(0, (self.width() - popup.width()) // 2),
+            max(0, (self.height() - popup.height()) // 2))))
+
     def _preview_merge_card(self, item_id: int) -> None:
         """Open a scrollable full-PDF popup without leaving merge mode."""
         item = self.merge_grid.item(item_id)
@@ -1841,22 +1898,28 @@ class MainWindow(QMainWindow):
         popup.exec()
 
     def _position_divider_button(self) -> None:
-        """Keep the sidebar icons pinned to the right margin of the left pane."""
+        """Watermark: left margin of left pane. Merge: right margin of left pane."""
         btn = getattr(self, "divider_btn", None)
-        if btn is None:
+        splitter = getattr(self, "_splitter", None)
+        if btn is None or splitter is None:
             return
-        geo = self._splitter.geometry()
-        sizes = self._splitter.sizes()
+        geo = splitter.geometry()
+        sizes = splitter.sizes()
         left = sizes[0] if (self.sidebar_action.isChecked() and len(sizes) == 2) \
-            else self._splitter.width()
+            else splitter.width()
+        # during a pane swap Qt can report a transient near-zero size; reuse
+        # the last sane left-pane width so merge icons never jump to x=0
+        if left < btn.width() + 50:
+            left = getattr(self, "_last_left_pane", splitter.width())
+        else:
+            self._last_left_pane = left
         margin = int(left * 0.01)
-        # ignore transient zero/tiny layouts so the icons never jump to x=0
-        if left < btn.width() + margin + 40:
-            return
-        x = left - btn.width() - margin
-        btn.move(geo.x() + max(0, x), geo.y() + 14)
+        if getattr(self, "_merge_mode", False):
+            px = geo.x() + max(0, left - btn.width() - margin)
+        else:
+            px = geo.x() + margin
+        btn.move(px, geo.y() + 14)
         btn.raise_()
-        px = geo.x() + max(0, x)
         y = geo.y() + 14 + 30 + 8
         shift = getattr(self, "shift_btn", None)
         if shift is not None:
@@ -1872,6 +1935,11 @@ class MainWindow(QMainWindow):
         if add_btn is not None:
             add_btn.move(px, y)
             add_btn.raise_()
+            y += 30 + 8
+        trash_btn = getattr(self, "merge_trash_btn", None)
+        if trash_btn is not None and trash_btn.isVisible():
+            trash_btn.move(px, y)
+            trash_btn.raise_()
 
     def _zoom_preview(self, factor: float) -> None:
         compare = self.preview.compare

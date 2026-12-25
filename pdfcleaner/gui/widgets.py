@@ -445,6 +445,31 @@ class _RowMenuItem(QWidget):
         painter.end()
 
 
+def _place_popup_inside_frame(anchor_widget: QWidget, menu: QWidget,
+                              pos: QPoint) -> None:
+    """Show ``menu`` fully inside the app frame (windowed or maximized)."""
+    menu.adjustSize()
+    win = anchor_widget.window()
+    frame = win.frameGeometry()
+    screen = win.screen()
+    avail = screen.availableGeometry() if screen is not None else frame
+    left = max(frame.left(), avail.left()) + 8
+    right = min(frame.right(), avail.right()) - 8
+    top = max(frame.top(), avail.top()) + 8
+    bottom = min(frame.bottom(), avail.bottom()) - 8
+    if right < left or bottom < top:
+        left, right = avail.left() + 8, avail.right() - 8
+        top, bottom = avail.top() + 8, avail.bottom() - 8
+    anchor = anchor_widget.mapToGlobal(pos)
+    x = max(left, min(anchor.x(), right - menu.width() + 1))
+    y = anchor.y() + 4
+    if y + menu.height() > bottom:
+        y = anchor.y() - menu.height() - 4
+    y = max(top, min(y, bottom - menu.height() + 1))
+    menu.move(QPoint(x, y))
+    menu.show()
+
+
 class _RowMenu(QWidget):
     """Row overflow popup: Remove (red), Rename, Open in folder, Open download folder, Select."""
 
@@ -488,6 +513,53 @@ class _RowMenu(QWidget):
         for text, color, signal, enabled in items:
             item = _RowMenuItem(text, color)
             item.set_enabled(enabled)
+            item.triggered.connect(signal)
+            item.triggered.connect(self.close)
+            layout.addWidget(item)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = theme.current_palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(p["border"]), 1))
+        painter.setBrush(QColor(p["elevated"]))
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 8, 8)
+        painter.end()
+
+    def popup(self, pos: QPoint) -> None:
+        self.adjustSize()
+        self.move(pos)
+        self.show()
+
+
+class _CardMenu(QWidget):
+    """Merge card 3-dot dropdown: Select / Preview / Info."""
+
+    selectRequested = Signal()
+    previewRequested = Signal()
+    infoRequested = Signal()
+
+    WIDTH = 150
+
+    def __init__(self, parent=None, selected: bool = False):
+        super().__init__(
+            parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setFixedWidth(self.WIDTH)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(0)
+        p = theme.current_palette()
+        items = [
+            ("Deselect" if selected else "Select", p["primary"],
+             self.selectRequested),
+            ("Preview", p["primary"], self.previewRequested),
+            ("Info", p["primary"], self.infoRequested),
+        ]
+        for text, color, signal in items:
+            item = _RowMenuItem(text, color)
             item.triggered.connect(signal)
             item.triggered.connect(self.close)
             layout.addWidget(item)
@@ -604,9 +676,12 @@ class _InfoPopup(QWidget):
             ("Watermarks", str(item.get("watermarks", "-"))),
             ("Status", str(item.get("status", "Queued"))),
         ]
+        if item.get("location"):
+            rows.append(("Location", str(item["location"])))
         if item.get("message"):
             rows.append(("Message", str(item["message"])))
         self._renaming = False
+        renameable = item.get("renameable", True) is not False
         for row, (key, value) in enumerate(rows):
             label = QLabel(key)
             label.setObjectName("infoKey")
@@ -614,7 +689,9 @@ class _InfoPopup(QWidget):
             text = QLabel(value)
             text.setObjectName("infoValue")
             text.setWordWrap(True)
-            if key == "Name":
+            text.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse)
+            if key == "Name" and renameable:
                 self._name_row = row
                 self._value = text
                 self._dots = QPushButton()
@@ -856,26 +933,7 @@ class FileList(QWidget):
 
     def _popup_inside_frame(self, menu: QWidget, pos: QPoint) -> None:
         """Show ``menu`` fully inside the app frame (windowed or maximized)."""
-        menu.adjustSize()
-        win = self.window()
-        frame = win.frameGeometry()
-        screen = win.screen()
-        avail = screen.availableGeometry() if screen is not None else frame
-        left = max(frame.left(), avail.left()) + 8
-        right = min(frame.right(), avail.right()) - 8
-        top = max(frame.top(), avail.top()) + 8
-        bottom = min(frame.bottom(), avail.bottom()) - 8
-        if right < left or bottom < top:
-            left, right = avail.left() + 8, avail.right() - 8
-            top, bottom = avail.top() + 8, avail.bottom() - 8
-        anchor = self.mapToGlobal(pos)
-        x = max(left, min(anchor.x(), right - menu.width() + 1))
-        y = anchor.y() + 4
-        if y + menu.height() > bottom:
-            y = anchor.y() - menu.height() - 4
-        y = max(top, min(y, bottom - menu.height() + 1))
-        menu.move(QPoint(x, y))
-        menu.show()
+        _place_popup_inside_frame(self, menu, pos)
 
     def _show_header_more_menu(self, pos: QPoint) -> None:
         menu = _HeaderMoreMenu(len(self._selected), len(self._items), self)
@@ -977,29 +1035,29 @@ class FileList(QWidget):
         painter.setFont(_font(12, 500))
         painter.setPen(QColor(p["secondary"]))
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        painter.drawText(QRect(0, 0, self.SNO_W - 6, self.HEADER_H),
+                         align, "S.No")
+        file_x = self.SNO_W + 18
+        file_rect = QRect(file_x, 0,
+                          max(pages_x - 12 - file_x, 10), self.HEADER_H)
         if self._selection_mode and self._selected:
-            # show how many rows are selected right beside "S.No"
-            sno_font = _font(11, 500)
-            painter.setFont(sno_font)
-            sno_w = QFontMetrics(sno_font).horizontalAdvance("S.No")
-            painter.drawText(QRect(0, 0, self.SNO_W - 6, self.HEADER_H),
-                             align, "S.No")
+            # show selected count next to "File" (not S.No)
+            file_font = _font(12, 500)
+            painter.setFont(file_font)
+            painter.drawText(file_rect, align, "File")
+            file_w = QFontMetrics(file_font).horizontalAdvance("File")
             count_text = f"({len(self._selected)})"
             count_font = _mono_font(10)
             painter.setFont(count_font)
             painter.setPen(QColor(p["green"]))
             painter.drawText(
-                QRect(sno_w + 3, 0,
-                      max(self.SNO_W + 18 - (sno_w + 3) - 2, 20),
+                QRect(file_x + file_w + 4, 0,
+                      max(pages_x - 12 - (file_x + file_w + 4), 20),
                       self.HEADER_H), align, count_text)
             painter.setFont(_font(12, 500))
             painter.setPen(QColor(p["secondary"]))
         else:
-            painter.drawText(QRect(0, 0, self.SNO_W - 6, self.HEADER_H),
-                             align, "S.No")
-        painter.drawText(QRect(self.SNO_W + 18, 0,
-                               max(pages_x - 12 - self.SNO_W - 18, 10),
-                               self.HEADER_H), align, "File")
+            painter.drawText(file_rect, align, "File")
         painter.drawText(QRect(pages_x + 8, 0, pages_w - 16, self.HEADER_H),
                          align, "Pages")
         painter.drawText(QRect(status_x + 8, 0, status_w - 16, self.HEADER_H),
@@ -1926,11 +1984,14 @@ class _ThumbPane(QFrame):
 
 
 class PdfCard(QFrame):
-    """Dark card for one queued PDF: preview, name, meta, remove, drag."""
+    """Dark card for one queued PDF: 3-dot menu, name, meta, remove, drag."""
 
     removeRequested = Signal(int)
     droppedOn = Signal(int, int)
     previewRequested = Signal(int)
+    selectRequested = Signal(int)
+    infoRequested = Signal(int)
+    clicked = Signal(int)
 
     def __init__(self, item_id: int, name: str, pages: str, size: str,
                  parent=None):
@@ -1942,6 +2003,7 @@ class PdfCard(QFrame):
         self._press: Optional[QPoint] = None
         self._dragging = False
         self._highlight = False
+        self._selected = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(CARD_PAD, CARD_PAD, CARD_PAD, CARD_PAD)
@@ -1955,18 +2017,17 @@ class PdfCard(QFrame):
         self.close_btn.move(THUMB_W - 24, 4)
         self.close_btn.clicked.connect(
             lambda checked=False, i=item_id: self.removeRequested.emit(i))
-        # eye button: open an in-app scrollable PDF preview popup
-        self.eye_btn = QPushButton(self.thumb)
-        self.eye_btn.setObjectName("mergeCardEye")
-        self.eye_btn.setIcon(QIcon(str(theme.asset_path(
-            "assets", "icons", "preview-primary.svg"))))
-        self.eye_btn.setIconSize(QSize(16, 16))
-        self.eye_btn.setFixedSize(22, 22)
-        self.eye_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.eye_btn.setToolTip("Preview PDF")
-        self.eye_btn.move(6, 4)
-        self.eye_btn.clicked.connect(
-            lambda checked=False, i=item_id: self.previewRequested.emit(i))
+        # primary-coloured vertical 3 dots: Select / Preview / Info
+        self.dots_btn = QPushButton(self.thumb)
+        self.dots_btn.setObjectName("mergeCardDots")
+        self.dots_btn.setIcon(QIcon(str(theme.asset_path(
+            "assets", "icons", "dots-vertical-primary.svg"))))
+        self.dots_btn.setIconSize(QSize(16, 16))
+        self.dots_btn.setFixedSize(22, 22)
+        self.dots_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.dots_btn.setToolTip("Select · Preview · Info")
+        self.dots_btn.move(6, 4)
+        self.dots_btn.clicked.connect(self._show_card_menu)
         layout.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addSpacing(9)
 
@@ -2007,6 +2068,32 @@ class PdfCard(QFrame):
         """Show this card's place in the merge order."""
         self.pos_label.setText(str(n))
 
+    def set_selected(self, on: bool) -> None:
+        """Highlight a card while it is part of a multi-selection."""
+        on = bool(on)
+        if on == self._selected:
+            return
+        self._selected = on
+        self.setProperty("selected", on)
+        style = self.style()
+        if style is not None:
+            style.unpolish(self)
+            style.polish(self)
+        self.update()
+
+    def _show_card_menu(self) -> None:
+        menu = _CardMenu(self, selected=self._selected)
+        menu.selectRequested.connect(
+            lambda: self.selectRequested.emit(self._id))
+        menu.previewRequested.connect(
+            lambda: self.previewRequested.emit(self._id))
+        menu.infoRequested.connect(
+            lambda: self.infoRequested.emit(self._id))
+        _place_popup_inside_frame(
+            self, menu,
+            QPoint(self.dots_btn.x(),
+                   self.dots_btn.y() + self.dots_btn.height() + 2))
+
     # ---------------------------------------------------------- preview
     def set_thumb(self, pm: QPixmap) -> None:
         self.thumb.set_thumb(pm)
@@ -2032,8 +2119,13 @@ class PdfCard(QFrame):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        press = self._press
         self._press = None
         super().mouseReleaseEvent(event)
+        if (event.button() == Qt.MouseButton.LeftButton
+                and press is not None and not self._dragging
+                and self.rect().contains(event.position().toPoint())):
+            self.clicked.emit(self._id)
 
     def _start_drag(self, pos: QPoint) -> None:
         self._dragging = True
@@ -2134,6 +2226,8 @@ class MergeGrid(QWidget):
     orderChanged = Signal(list)
     layoutChanged = Signal()   # card sizes/rows changed -> recheck scroll
     previewRequested = Signal(int)
+    infoRequested = Signal(int)
+    selectionChanged = Signal()
 
     PAD = 12
     GAP = 12
@@ -2155,6 +2249,8 @@ class MergeGrid(QWidget):
         self._thumb_sig = _ThumbSignals()
         self._thumb_sig.ready.connect(self._on_thumb_ready)
         self._box = (0, 0, 0)  # last (cols, card_w, card_h) applied
+        self._selection_mode = False
+        self._selected: set[int] = set()
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     # --------------------------------------------------------------- api
@@ -2173,6 +2269,9 @@ class MergeGrid(QWidget):
         card.removeRequested.connect(self._remove_item)
         card.droppedOn.connect(self._move_before)
         card.previewRequested.connect(self.previewRequested.emit)
+        card.selectRequested.connect(self._on_card_select)
+        card.infoRequested.connect(self.infoRequested.emit)
+        card.clicked.connect(self._on_card_clicked)
         self._cards[item_id] = card
         self._order.append(item_id)
         cached = self._thumb_cache.get(str(path))
@@ -2191,6 +2290,7 @@ class MergeGrid(QWidget):
             self._drop_card(item_id)
         self._items.clear()
         self._order.clear()
+        self.clear_selection()
         self._relayout()
 
     def count(self) -> int:
@@ -2215,10 +2315,55 @@ class MergeGrid(QWidget):
         self._items.pop(item_id, None)
         if item_id in self._order:
             self._order.remove(item_id)
+        if item_id in self._selected:
+            self._selected.discard(item_id)
+            if not self._selected:
+                self._selection_mode = False
+            self.selectionChanged.emit()
 
     def item(self, item_id: int) -> Optional[dict]:
         data = self._items.get(item_id)
         return dict(data) if data else None
+
+    # --------------------------------------------------------- selection
+    def is_selection_mode(self) -> bool:
+        return self._selection_mode
+
+    def selected_ids(self) -> list[int]:
+        return [i for i in self._order if i in self._selected]
+
+    def _on_card_select(self, item_id: int) -> None:
+        if self._selection_mode and item_id in self._selected:
+            self._selected.discard(item_id)
+            self._selection_mode = bool(self._selected)
+        else:
+            self._selection_mode = True
+            self._selected.add(item_id)
+        self._sync_selection()
+
+    def _on_card_clicked(self, item_id: int) -> None:
+        if self._selection_mode:
+            self._on_card_select(item_id)
+
+    def clear_selection(self) -> None:
+        if not self._selection_mode and not self._selected:
+            return
+        self._selection_mode = False
+        self._selected.clear()
+        self._sync_selection()
+
+    def remove_selected(self) -> list[int]:
+        """Remove every selected card and leave selection mode."""
+        ids = self.selected_ids()
+        for item_id in ids:
+            self._remove_item(item_id)
+        self.clear_selection()
+        return ids
+
+    def _sync_selection(self) -> None:
+        for item_id, card in self._cards.items():
+            card.set_selected(item_id in self._selected)
+        self.selectionChanged.emit()
 
     # ----------------------------------------------------------- ordering
     def sort_by_name(self) -> None:
@@ -2306,6 +2451,7 @@ class MergeGrid(QWidget):
                 continue
             card.set_card_size(card_w, card_h)
             card.set_position(i + 1)
+            card.set_selected(item_id in self._selected)
             self._layout.removeWidget(card)
             self._layout.addWidget(card, i // cols, i % cols,
                                    Qt.AlignmentFlag.AlignLeft

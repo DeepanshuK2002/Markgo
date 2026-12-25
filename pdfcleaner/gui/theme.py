@@ -386,6 +386,10 @@ def stylesheet(dark: bool = False) -> str:
         background: {p['keyTint']};
         border: 1px dashed {p['key']};
     }}
+    QFrame#mergePdfCard[selected="true"] {{
+        background: {p['keyTint']};
+        border: 1px solid {p['key']};
+    }}
     QLabel#mergeCardName {{
         color: {p['primary']};
         font-size: {TYPE['callout']}px;
@@ -412,14 +416,14 @@ def stylesheet(dark: bool = False) -> str:
         background: {p['active']};
         color: {p['red']};
     }}
-    QPushButton#mergeCardEye {{
-        background: transparent;
+    QPushButton#mergeCardDots {{
+        background: rgba(255, 255, 255, 0.92);
         border: none;
-        border-radius: 0;
+        border-radius: 5px;
         padding: 0;
     }}
-    QPushButton#mergeCardEye:hover {{
-        background: transparent;
+    QPushButton#mergeCardDots:hover {{
+        background: #FFFFFF;
         border: none;
     }}
     QLabel#mergeCardPos {{
