@@ -14,19 +14,13 @@ rest of the content stream, fonts, tables, hyperlinks and page geometry
 untouched. It never rasterises the document and never modifies the original
 file.
 
-## Download & run
+## Download & run (no install needed)
 
-Two builds are published on the
-[Releases page](https://github.com/DeepanshuK2002/Markgo/releases) (and the
-[website](https://deepanshuk2002.github.io/Markgo/)):
-
-- **`MarkgoSetup.exe`** — guided installer (recommended). Installs the app into
-  `%LOCALAPPDATA%\Markgo`, adds Start Menu / desktop shortcuts and an entry in
-  Windows Apps & Features. Because it installs an unpacked folder, Markgo
-  **opens noticeably faster** than the single-file build and can be uninstalled
-  cleanly with `MarkgoSetup.exe --uninstall`.
-- **`Markgo.exe`** — portable single-file executable. Double-click it; Python,
-  Qt and every other dependency are bundled, so there is nothing to install.
+Grab **`Markgo.exe`** from the
+[Releases page](https://github.com/DeepanshuK2002/Markgo/releases) (or the
+[website](https://deepanshuk2002.github.io/Markgo/)) and double-click it. The
+executable is self-contained - Python, Qt and every other dependency are
+bundled, so there is nothing to install.
 
 > Windows SmartScreen may warn about an unsigned application the first time.
 > Choose **More info → Run anyway**.
