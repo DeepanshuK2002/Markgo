@@ -492,6 +492,45 @@ class _ResetDialog(_PopupCard):
         self.body().addLayout(buttons)
 
 
+class _MergePreviewDialog(_PopupCard):
+    """Scrollable in-app preview of a single PDF (merge mode)."""
+
+    def __init__(self, path: Path, parent=None):
+        super().__init__(f"Preview: {path.name}", parent)
+        self.setFixedSize(720, 820)
+        body = self.body()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        host = QWidget()
+        col = QVBoxLayout(host)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(12)
+        scroll.setWidget(host)
+        body.addWidget(scroll, 1)
+        try:
+            import pymupdf
+            doc = pymupdf.open(str(path))
+            try:
+                for i in range(doc.page_count):
+                    page = doc.load_page(i)
+                    pix = page.get_pixmap(matrix=pymupdf.Matrix(1.4, 1.4), alpha=False)
+                    pm = QPixmap()
+                    pm.loadFromData(pix.tobytes("png"), "PNG")
+                    lbl = QLabel()
+                    lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+                    lbl.setPixmap(pm)
+                    col.addWidget(lbl)
+            finally:
+                doc.close()
+        except Exception as exc:
+            err = QLabel(f"Could not open PDF: {exc}")
+            err.setWordWrap(True)
+            err.setObjectName("hint")
+            col.addWidget(err)
+        col.addStretch(1)
+
+
 class _AboutDialog(_PopupCard):
     """About popup: app info, repository and creator profile links."""
 
@@ -767,6 +806,9 @@ class MainWindow(QMainWindow):
         # shift-handoff state: the last merged PDF and the cleaned outputs
         self._merged_output: Optional[Path] = None
         self._cleaned_outputs: list[Path] = []
+        # merge-only sort state: cycles name -> time -> default
+        self._merge_sort_mode = 0
+        self._merge_default_order: list[int] = []
         saved_output = self._settings.value("output/dir", "", type=str)
         self._output_dir: Optional[Path] = (
             Path(saved_output) if saved_output else self._default_output_dir())
@@ -828,6 +870,7 @@ class MainWindow(QMainWindow):
         self.merge_grid.orderChanged.connect(self._merge_order_changed)
         # card size/row changes must recheck the grid's scroll extent
         self.merge_grid.layoutChanged.connect(self._sync_merge_scroll)
+        self.merge_grid.previewRequested.connect(self._preview_merge_card)
         self.merge_out_row = MergeOutputRow()
         self.merge_out_row.folderRequested.connect(self._merge_choose_output_folder)
         self._merge_dir = self._default_merge_dir()
@@ -877,6 +920,26 @@ class MainWindow(QMainWindow):
         self.table_scroll.setWidget(self.file_list)
         self.table_scroll.setVisible(False)
         side_layout.addWidget(self.table_scroll, 1)
+
+        # merge-mode result: shows only the merged output file (separate
+        # from the watermark queue so merge never touches watermark state)
+        self.merge_result_paths: list[Path] = []
+        self.merge_result_list = FileList()
+        self.merge_result_list.infoRequested.connect(self._show_merge_result_info)
+        self.merge_result_list.openFolderRequested.connect(self._open_merge_result_folder)
+        self.merge_result_list.openPdfRequested.connect(self._open_merge_result_pdf)
+        self.merge_result_list.openDownloadRequested.connect(self._open_merge_result_folder)
+        self.merge_result_list.takeToWatermarkRequested.connect(self._take_merge_result_to_watermark)
+        self.merge_result_list.removeRequested.connect(self._remove_merge_result_rows)
+        self.merge_result_scroll = QScrollArea()
+        self.merge_result_scroll.setObjectName("mergeResultScroll")
+        self.merge_result_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.merge_result_scroll.setWidgetResizable(True)
+        self.merge_result_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.merge_result_scroll.setWidget(self.merge_result_list)
+        self.merge_result_scroll.setVisible(False)
+        side_layout.addWidget(self.merge_result_scroll, 1)
 
         self.warning_label = QLabel("")
         self.warning_label.setObjectName("sideWarning")
@@ -1016,6 +1079,18 @@ class MainWindow(QMainWindow):
         self.shift_btn.clicked.connect(self._on_shift_clicked)
         self.shift_btn.setEnabled(False)
         self.shift_btn.raise_()
+
+        # merge-only sort icon (below shift): name -> time -> default
+        self.sort_btn = _GlowButton(content)
+        self.sort_btn.setObjectName("shiftBtn")
+        self.sort_btn.setFixedSize(30, 30)
+        self.sort_btn.setIcon(self._icon("sort.svg"))
+        self.sort_btn.setIconSize(QSize(18, 18))
+        self.sort_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sort_btn.setToolTip("Sort PDFs (name / time / default)")
+        self.sort_btn.clicked.connect(self._cycle_merge_sort)
+        self.sort_btn.hide()
+        self.sort_btn.raise_()
         self._splitter.installEventFilter(self)
         self._splitter.splitterMoved.connect(lambda *_: self._position_divider_button())
 
@@ -1517,14 +1592,12 @@ class MainWindow(QMainWindow):
         return self.sidebar_action.isChecked()
 
     def _update_divider_button(self) -> None:
-        if self._merge_mode:
-            # in merge mode the left divider becomes the preview icon
-            icon = "preview.svg"
-        else:
-            shown = self.sidebar_action.isChecked()
-            icon = "panel-right.svg" if shown else "panel-right-closed.svg"
+        # sidebar toggle icon (same in both modes; merge preview lives on cards)
+        shown = self.sidebar_action.isChecked()
+        icon = "panel-right.svg" if shown else "panel-right-closed.svg"
         self.divider_btn.setIcon(self._icon(icon))
         self._update_shift_button()
+        self._update_sort_button()
 
     def _update_shift_button(self) -> None:
         """Grey out the shift icon until a handoff is actually possible."""
@@ -1547,6 +1620,38 @@ class MainWindow(QMainWindow):
             self._icon("shift-active.svg" if ready else "shift.svg"))
         self.shift_btn.setToolTip(tip)
 
+    def _update_sort_button(self) -> None:
+        btn = getattr(self, "sort_btn", None)
+        if btn is None:
+            return
+        show = bool(getattr(self, "_merge_mode", False))
+        btn.setVisible(show)
+        if show:
+            labels = {0: "Sort PDFs (name / time / default)",
+                      1: "Sorted by name (click for time)",
+                      2: "Sorted by time (click for default)"}
+            btn.setToolTip(labels.get(self._merge_sort_mode, labels[0]))
+            name = "sort-active.svg" if self._merge_sort_mode else "sort.svg"
+            btn.setIcon(self._icon(name))
+        btn.raise_()
+
+    def _cycle_merge_sort(self) -> None:
+        """Merge-only sort cycle: name -> time -> default (repeat)."""
+        if not self._merge_mode:
+            return
+        if self._merge_sort_mode == 0:
+            self._merge_default_order = list(self.merge_grid.order())
+            self.merge_grid.sort_by_name()
+        elif self._merge_sort_mode == 1:
+            self.merge_grid.sort_by_time()
+        else:
+            self.merge_grid.reorder(self._merge_default_order)
+        self._merge_sort_mode = (self._merge_sort_mode + 1) % 3
+        self._update_sort_button()
+        label = {0: "Sorted by name", 1: "Sorted by time",
+                 2: "Restored default order"}[self._merge_sort_mode]
+        self._show_warning(label)
+
     def _on_shift_clicked(self) -> None:
         """Hand the finished file(s) over to the other page."""
         if self._merge_mode:
@@ -1567,10 +1672,23 @@ class MainWindow(QMainWindow):
             self._show_warning(f"{len(outs)} cleaned PDF(s) added to merge.")
 
     def _on_divider_clicked(self) -> None:
-        if self._merge_mode:
-            self._show_merged_preview()
-        else:
-            self._toggle_sidebar()
+        # in both modes this is the sidebar toggle; merge previews live on cards
+        self._toggle_sidebar()
+
+    def _preview_merge_card(self, item_id: int) -> None:
+        """Open a scrollable full-PDF popup without leaving merge mode."""
+        item = self.merge_grid.item(item_id)
+        if item is None:
+            return
+        path = Path(item["path"])
+        if not path.exists():
+            self._show_warning("That PDF is no longer available.")
+            return
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        popup = _MergePreviewDialog(path, self)
+        popup.destroyed.connect(lambda: (scrim.hide(), scrim.deleteLater()))
+        popup.exec()
 
     def _position_divider_button(self) -> None:
         """Place the toggle in the left section, 5% in from its right edge."""
@@ -1589,6 +1707,10 @@ class MainWindow(QMainWindow):
         if shift is not None:
             shift.move(geo.x() + max(0, x), geo.y() + 14 + 30 + 8)
             shift.raise_()
+        sort_btn = getattr(self, "sort_btn", None)
+        if sort_btn is not None:
+            sort_btn.move(geo.x() + max(0, x), geo.y() + 14 + 30 + 8 + 30 + 8)
+            sort_btn.raise_()
 
     def _zoom_preview(self, factor: float) -> None:
         compare = self.preview.compare
@@ -2079,8 +2201,8 @@ class MainWindow(QMainWindow):
         self.merge_out_row.show()
         # the bottom action becomes "Merge PDFs"
         self.clean_btn.setText("Merge PDFs")
-        # the left divider becomes the preview icon
         self._update_divider_button()
+        self.merge_result_scroll.setVisible(self.merge_result_list.count() > 0)
         self._refresh_merge_grid()
 
     def _exit_merge_mode(self) -> None:
@@ -2097,6 +2219,7 @@ class MainWindow(QMainWindow):
         self.merge_left.hide()
         self.drop_header.show()
         self.merge_out_row.hide()
+        self.merge_result_scroll.setVisible(False)
         self._hide_warning()
         self._update_table_visibility()
         self._reset_clean_button()
@@ -2153,12 +2276,39 @@ class MainWindow(QMainWindow):
         base = self._merge_dir or self._default_merge_dir()
         return Path(base) / f"Merged {name}"
 
+    def _sync_merge_result(self, path: Path) -> None:
+        """Show only the merged output file in the merge sidebar table."""
+        self.merge_result_paths = [path]
+        self.merge_result_list.clear()
+        try:
+            pages = str(page_count(path))
+        except Exception:
+            pages = "-"
+        size = human_size(path.stat().st_size) if path.exists() else "-"
+        self.merge_result_list.add(path.name, pages, size)
+        self.merge_result_list.set_details(
+            0, status="Done", output=str(path), take_to_watermark=True)
+        hint = self.merge_result_list.sizeHint()
+        self.merge_result_list.setMinimumSize(QSize(0, max(0, hint.height())))
+        self.merge_result_scroll.setWidgetResizable(True)
+        self.merge_result_scroll.setVisible(self._merge_mode)
+
     def _merge_clicked(self) -> None:
         paths = list(self._merge_paths)
         if len(paths) < 2:
             self._show_warning("Add at least two PDFs to merge.")
             return
         target = self._merged_output_path()
+        # never create a duplicate output: if the file is already in the
+        # folder, reuse it and say so; otherwise generate and add it
+        if target.exists():
+            self._merged_output = target
+            self._sync_merge_result(target)
+            self._update_shift_button()
+            self._show_warning("Already present")
+            return
+        self._show_warning("Downloading...")
+        QApplication.processEvents()
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             merge_pdf(paths, target)
@@ -2166,27 +2316,52 @@ class MainWindow(QMainWindow):
             self._show_warning(f"Merge failed: {exc}")
             return
         self._merged_output = target
+        self._sync_merge_result(target)
         self._update_shift_button()
-        self._show_warning(f"Merged {len(paths)} PDF(s) -> {target.name}")
+        self._show_warning("Downloaded")
 
-    def _show_merged_preview(self) -> None:
-        paths = list(self._merge_paths)
-        if not paths:
-            self._show_warning("Add at least one PDF first.")
+    # ---------------------------------------------- merge result row menu
+    def _show_merge_result_info(self, row: int) -> None:
+        details = self.merge_result_list.details(row)
+        if not details:
             return
-        target = self._merged_output_path()
-        try:
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                merge_pdf(paths, target)
-        except Exception as exc:
-            self._show_warning(f"Merge failed: {exc}")
-            return
-        self._merged_output = target
+        popup = _InfoPopup(details, self)
+        scrim = _Scrim(self)
+        _paint_scrim(scrim, self)
+        popup.destroyed.connect(lambda: (scrim.hide(), scrim.deleteLater()))
+        popup.adjustSize()
+        popup.popup(self.mapToGlobal(QPoint(
+            max(0, (self.width() - popup.width()) // 2),
+            max(0, (self.height() - popup.height()) // 2))))
+
+    def _open_merge_result_folder(self, row: int) -> None:
+        if 0 <= row < len(self.merge_result_paths):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(
+                str(self.merge_result_paths[row].parent)))
+
+    def _open_merge_result_pdf(self, row: int) -> None:
+        if 0 <= row < len(self.merge_result_paths):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(
+                str(self.merge_result_paths[row])))
+
+    def _remove_merge_result_rows(self, rows: list[int]) -> None:
+        self.merge_result_list.clear()
+        self.merge_result_paths = []
+        self.merge_result_scroll.setVisible(False)
+        self._merged_output = None
         self._update_shift_button()
-        # leave merge mode and preview the merged file
+
+    def _take_merge_result_to_watermark(self, row: int) -> None:
+        if not 0 <= row < len(self.merge_result_paths):
+            return
+        path = self.merge_result_paths[row]
+        target = path if path.exists() else self._merged_output
+        if target is None or not target.exists():
+            self._show_warning("The merged file is no longer available.")
+            return
         self._exit_merge_mode()
-        self._preview_path(target)
+        self.add_paths([target])
+        self._show_warning(f"{target.name} added to the watermark remover.")
 
     # --------------------------------------------------------------- batch
     def _clean_clicked(self) -> None:

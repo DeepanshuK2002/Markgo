@@ -394,6 +394,16 @@ def stylesheet(dark: bool = False) -> str:
         background: {p['active']};
         color: {p['red']};
     }}
+    QPushButton#mergeCardEye {{
+        background: color-mix(in srgb, {p['elevated']} 78%, transparent);
+        border: 1px solid {p['border']};
+        border-radius: 7px;
+        padding: 0;
+    }}
+    QPushButton#mergeCardEye:hover {{
+        background: {p['active']};
+        border-color: {p['key']};
+    }}
     QLabel#mergeCardPos {{
         color: {p['key']};
         font-size: {TYPE['subhead']}px;

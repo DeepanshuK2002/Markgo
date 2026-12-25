@@ -455,12 +455,13 @@ class _RowMenu(QWidget):
     openFolderRequested = Signal()
     openPdfRequested = Signal()
     openDownloadRequested = Signal()
+    takeToWatermarkRequested = Signal()
     selectRequested = Signal()
 
     WIDTH = 180
 
     def __init__(self, parent=None, download_enabled: bool = False,
-                 selected: bool = False):
+                 selected: bool = False, take_to_watermark: bool = False):
         super().__init__(
             parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint)
@@ -471,7 +472,7 @@ class _RowMenu(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(0)
         p = theme.current_palette()
-        for text, color, signal, enabled in (
+        items = [
             ("Remove", p["red"], self.removeRequested, True),
             ("Rename", p["primary"], self.renameRequested, True),
             ("Info", p["primary"], self.infoRequested, True),
@@ -479,9 +480,13 @@ class _RowMenu(QWidget):
             ("Open PDF", p["primary"], self.openPdfRequested, True),
             ("Open download folder", p["primary"],
              self.openDownloadRequested, download_enabled),
-            ("Deselect" if selected else "Select", p["primary"],
-             self.selectRequested, True),
-        ):
+        ]
+        if take_to_watermark:
+            items.append(("Take to watermark remover", p["primary"],
+                          self.takeToWatermarkRequested, True))
+        items.append(("Deselect" if selected else "Select", p["primary"],
+                      self.selectRequested, True))
+        for text, color, signal, enabled in items:
             item = _RowMenuItem(text, color)
             item.set_enabled(enabled)
             item.triggered.connect(signal)
@@ -650,6 +655,7 @@ class FileList(QWidget):
     openFolderRequested = Signal(int)
     openPdfRequested = Signal(int)
     openDownloadRequested = Signal(int)
+    takeToWatermarkRequested = Signal(int)
     deleteSelectedRequested = Signal()
     HEADER_H = 36
     ROW_H = 40
@@ -867,8 +873,10 @@ class FileList(QWidget):
         item = self._items[row] if 0 <= row < len(self._items) else {}
         output = str(item.get("output") or "")
         download_ready = bool(output) and Path(output).exists()
+        take_to_wm = bool(item.get("take_to_watermark"))
         menu = _RowMenu(self, download_enabled=download_ready,
-                        selected=self._selection_mode and row in self._selected)
+                        selected=self._selection_mode and row in self._selected,
+                        take_to_watermark=take_to_wm)
         menu.removeRequested.connect(lambda: self.removeRequested.emit([row]))
         menu.renameRequested.connect(lambda: self.renameRequested.emit(row))
         menu.infoRequested.connect(lambda: self.infoRequested.emit(row))
@@ -878,6 +886,9 @@ class FileList(QWidget):
             lambda: self.openPdfRequested.emit(row))
         menu.openDownloadRequested.connect(
             lambda: self.openDownloadRequested.emit(row))
+        if take_to_wm:
+            menu.takeToWatermarkRequested.connect(
+                lambda: self.takeToWatermarkRequested.emit(row))
         menu.selectRequested.connect(lambda: self._select_more(row))
         x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
         menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
@@ -1890,6 +1901,7 @@ class PdfCard(QFrame):
 
     removeRequested = Signal(int)
     droppedOn = Signal(int, int)
+    previewRequested = Signal(int)
 
     def __init__(self, item_id: int, name: str, pages: str, size: str,
                  parent=None):
@@ -1914,6 +1926,17 @@ class PdfCard(QFrame):
         self.close_btn.move(THUMB_W - 24, 4)
         self.close_btn.clicked.connect(
             lambda checked=False, i=item_id: self.removeRequested.emit(i))
+        # eye button: open an in-app scrollable PDF preview popup
+        self.eye_btn = QPushButton(self.thumb)
+        self.eye_btn.setObjectName("mergeCardEye")
+        self.eye_btn.setIcon(QIcon(str(theme.asset_path("assets", "icons", "preview.svg"))))
+        self.eye_btn.setIconSize(QSize(13, 13))
+        self.eye_btn.setFixedSize(22, 22)
+        self.eye_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.eye_btn.setToolTip("Preview PDF")
+        self.eye_btn.move(6, 4)
+        self.eye_btn.clicked.connect(
+            lambda checked=False, i=item_id: self.previewRequested.emit(i))
         layout.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addSpacing(9)
 
@@ -2077,6 +2100,7 @@ class MergeGrid(QWidget):
 
     orderChanged = Signal(list)
     layoutChanged = Signal()   # card sizes/rows changed -> recheck scroll
+    previewRequested = Signal(int)
 
     PAD = 12
     GAP = 12
@@ -2115,6 +2139,7 @@ class MergeGrid(QWidget):
         card = PdfCard(item_id, path.name, str(pages), str(size))
         card.removeRequested.connect(self._remove_item)
         card.droppedOn.connect(self._move_before)
+        card.previewRequested.connect(self.previewRequested.emit)
         self._cards[item_id] = card
         self._order.append(item_id)
         cached = self._thumb_cache.get(str(path))
@@ -2157,6 +2182,40 @@ class MergeGrid(QWidget):
         self._items.pop(item_id, None)
         if item_id in self._order:
             self._order.remove(item_id)
+
+    def item(self, item_id: int) -> Optional[dict]:
+        data = self._items.get(item_id)
+        return dict(data) if data else None
+
+    # ----------------------------------------------------------- ordering
+    def sort_by_name(self) -> None:
+        """Sort cards alphabetically by file name (case-insensitive)."""
+        self._order.sort(
+            key=lambda i: (self._items.get(i, {}).get("name", "").lower()))
+        self._relayout()
+        self.orderChanged.emit(list(self._order))
+
+    def sort_by_time(self) -> None:
+        """Sort by file mtime (oldest first)."""
+        def key(i):
+            p = self._items.get(i, {}).get("path")
+            try:
+                return Path(p).stat().st_mtime if p else 0
+            except OSError:
+                return 0
+        self._order.sort(key=key)
+        self._relayout()
+        self.orderChanged.emit(list(self._order))
+
+    def reorder(self, new_order: list[int]) -> None:
+        """Apply an explicit order (used for 'default' restore)."""
+        keep = [i for i in new_order if i in self._items]
+        for i in self._order:
+            if i not in keep:
+                keep.append(i)
+        self._order = keep
+        self._relayout()
+        self.orderChanged.emit(list(self._order))
 
     def _remove_item(self, item_id: int) -> bool:
         if item_id not in self._items:

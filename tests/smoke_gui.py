@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea  # noqa: E402
 
 from pdfcleaner.gui.main_window import MainWindow, _ChromeButton  # noqa: E402
 from pdfcleaner.gui.theme import load_fonts  # noqa: E402
@@ -163,24 +163,60 @@ def main() -> int:
 
     # merging writes the prefixed file into the merged folder
     target = window._merged_output_path()
+    if target.exists():
+        target.unlink()
     window._merge_clicked()
     app.processEvents()
     assert target.exists(), "merged PDF written"
     assert target.name.startswith("Merged "), "saved filename gets the prefix"
     assert target.parent.name == "Merged pdf", "separate merged folder"
+    assert window.warning_label.text() == "Downloaded", "simple download message"
+    assert window.merge_result_list.count() == 1, "only the merged file in result table"
+    assert window.merge_result_list.details(0)["name"] == target.name
+    assert window.merge_result_list.details(0)["take_to_watermark"]
+    assert window.merge_result_scroll.isVisible()
 
-    # preview icon: the divider button opens the merged file's preview
-    window._show_merged_preview()
+    # no duplicate downloads: clicking again just reports "Already present"
+    window._merge_clicked()
     app.processEvents()
-    assert not window._merge_mode, "preview leaves merge view"
-    assert window.doc_label.text(), "merged file shown in the title bar"
-    # watermark queue still intact after merge/preview
+    assert window.warning_label.text() == "Already present", "no duplicate output"
+    assert window.merge_result_list.count() == 1
+
+    # eye button on a card: scrollable full-PDF popup stays in merge mode
+    first_id = window.merge_grid.order()[0]
+    # build the preview dialog directly to avoid a blocking modal loop
+    from pdfcleaner.gui.main_window import _MergePreviewDialog
+    dlg = _MergePreviewDialog(window.merge_grid.path_at(first_id), window)
+    assert dlg.findChild(QScrollArea) is not None, "preview popup scrolls"
+    assert dlg.findChildren(QLabel), "pages rendered in popup"
+    dlg.close()
+    assert window._merge_mode, "card preview does not leave merge view"
+
+    # merge-only sort cycle: name -> time -> default
+    ordered = window.merge_grid.paths()
+    window._cycle_merge_sort()
+    app.processEvents()
+    assert window._merge_sort_mode == 1
+    assert window.merge_grid.paths() == sorted(
+        ordered, key=lambda p: p.name.lower()), "sorted by name"
+    window._cycle_merge_sort()
+    app.processEvents()
+    assert window._merge_sort_mode == 2
+    window._cycle_merge_sort()
+    app.processEvents()
+    assert window._merge_sort_mode == 0
+    assert window.merge_grid.paths() == ordered, "third click restores default"
+    assert window.sort_btn.isVisible(), "sort icon shown in merge mode"
+
+    # watermark queue still intact after merge
     assert len(window._paths) == wm_count
     assert window.file_list.details(0).get("name") == wm_name
 
     window._exit_merge_mode()
     app.processEvents()
     assert not window._merge_mode
+    assert not window.sort_btn.isVisible(), "sort icon is merge-only"
+    assert not window.merge_result_scroll.isVisible()
     assert window.drop_header.isVisible()
     assert window.clean_btn.text() == "Clean PDFs"
     assert window._splitter.sizes()[1] == right_wm, "sidebar width restored"
