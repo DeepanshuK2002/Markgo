@@ -68,6 +68,8 @@ def main() -> int:
     # the divider toggle must remain so the sidebar can be reopened
     assert window.divider_btn.isVisible()
     assert window.divider_btn.x() >= 0
+    assert not window.divider_btn.toolTip(), "no hover tooltip on sidebar icons"
+    assert not window.shift_btn.toolTip(), "no hover tooltip on shift icon"
     window._set_sidebar_visible(True)
     deadline = time.time() + 2.0
     while window._splitter.handle(1)._opacity < 0.95 and time.time() < deadline:
@@ -280,6 +282,10 @@ def main() -> int:
     assert window._merge_sort_mode == 0
     assert window.merge_grid.paths() == ordered, "third click restores default"
     assert window.sort_btn.isVisible(), "sort icon shown in merge mode"
+    assert not window.sort_btn.toolTip(), "no hover info on sort icon"
+    assert not window.add_circle_btn.toolTip(), "no hover info on + icon"
+    assert not window.merge_trash_btn.toolTip(), "no hover info on trash icon"
+    assert not first_card.dots_btn.toolTip(), "no hover info on card dots"
     assert (window.divider_btn.x() + window.divider_btn.width()
             >= window._splitter.widget(0).width() - 20), \
         "merge icons stay at the right margin"

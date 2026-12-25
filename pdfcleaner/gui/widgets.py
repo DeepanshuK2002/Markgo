@@ -2025,7 +2025,6 @@ class PdfCard(QFrame):
         self.dots_btn.setIconSize(QSize(16, 16))
         self.dots_btn.setFixedSize(22, 22)
         self.dots_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.dots_btn.setToolTip("Select · Preview · Info")
         self.dots_btn.move(6, 4)
         self.dots_btn.clicked.connect(self._show_card_menu)
         layout.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignCenter)

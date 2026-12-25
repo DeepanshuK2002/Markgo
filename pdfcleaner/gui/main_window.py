@@ -523,7 +523,6 @@ class _MergePreviewDialog(_PopupCard):
         out_btn = QPushButton("−")
         out_btn.setObjectName("popupZoomBtn")
         out_btn.setFixedSize(24, 24)
-        out_btn.setToolTip("Zoom out")
         out_btn.clicked.connect(self.zoom_out)
         self.zoom_label = QLabel("100%")
         self.zoom_label.setObjectName("popupZoomLabel")
@@ -532,12 +531,10 @@ class _MergePreviewDialog(_PopupCard):
         in_btn = QPushButton("+")
         in_btn.setObjectName("popupZoomBtn")
         in_btn.setFixedSize(24, 24)
-        in_btn.setToolTip("Zoom in")
         in_btn.clicked.connect(self.zoom_in)
         fit_btn = QPushButton("Fit")
         fit_btn.setObjectName("popupZoomBtn")
         fit_btn.setFixedSize(34, 24)
-        fit_btn.setToolTip("Fit the whole page")
         fit_btn.clicked.connect(self.zoom_fit)
         for widget in (out_btn, self.zoom_label, in_btn, fit_btn):
             zoom_row.addWidget(widget)
@@ -1209,7 +1206,6 @@ class MainWindow(QMainWindow):
         self.sort_btn.setIcon(self._icon("sort.svg"))
         self.sort_btn.setIconSize(QSize(18, 18))
         self.sort_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.sort_btn.setToolTip("Sort PDFs (name / time / default)")
         self.sort_btn.clicked.connect(self._cycle_merge_sort)
         self.sort_btn.hide()
         self.sort_btn.raise_()
@@ -1222,7 +1218,6 @@ class MainWindow(QMainWindow):
         self.add_circle_btn.setIcon(self._icon("plus.svg"))
         self.add_circle_btn.setIconSize(QSize(22, 22))
         self.add_circle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_circle_btn.setToolTip("Add more PDFs")
         self.add_circle_btn.clicked.connect(self._choose_files)
         self.add_circle_btn.hide()
         self.add_circle_btn.raise_()
@@ -1234,7 +1229,6 @@ class MainWindow(QMainWindow):
         self.merge_trash_btn.setIcon(self._icon("trash-danger.svg"))
         self.merge_trash_btn.setIconSize(QSize(18, 18))
         self.merge_trash_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.merge_trash_btn.setToolTip("Remove selected PDFs")
         self.merge_trash_btn.clicked.connect(self._on_merge_trash_clicked)
         self.merge_trash_btn.hide()
         self.merge_trash_btn.raise_()
@@ -1753,21 +1747,12 @@ class MainWindow(QMainWindow):
         if self._merge_mode:
             ready = (self._merged_output is not None
                      and self._merged_output.exists())
-            tip = ("Merge the PDFs first, then send the merged file to "
-                   "the watermark remover."
-                   if not ready else
-                   "Send the merged PDF to the watermark remover")
         else:
             ready = len([p for p in self._cleaned_outputs
                          if p.exists()]) >= 2
-            tip = ("Clean at least two PDFs first, then send the "
-                   "cleaned files to the merge page."
-                   if not ready else
-                   "Send the cleaned PDFs to the merge page")
         self.shift_btn.setEnabled(ready)
         self.shift_btn.setIcon(
             self._icon("shift-active.svg" if ready else "shift.svg"))
-        self.shift_btn.setToolTip(tip)
 
     def _update_sort_button(self) -> None:
         btn = getattr(self, "sort_btn", None)
@@ -1776,10 +1761,6 @@ class MainWindow(QMainWindow):
         show = bool(getattr(self, "_merge_mode", False))
         btn.setVisible(show)
         if show:
-            labels = {0: "Sort PDFs (name / time / default)",
-                      1: "Sorted by name (click for time)",
-                      2: "Sorted by time (click for default)"}
-            btn.setToolTip(labels.get(self._merge_sort_mode, labels[0]))
             name = "sort-active.svg" if self._merge_sort_mode else "sort.svg"
             btn.setIcon(self._icon(name))
         btn.raise_()
@@ -1791,12 +1772,9 @@ class MainWindow(QMainWindow):
             return
         if getattr(self, "_merge_mode", False):
             show = self.merge_grid.count() > 0
-            tip = "Add more PDFs to merge"
         else:
             show = self.file_list.count() > 0
-            tip = "Add more PDFs to clean"
         btn.setVisible(show)
-        btn.setToolTip(tip)
         btn.raise_()
         self._update_merge_trash_button()
 
@@ -1806,11 +1784,9 @@ class MainWindow(QMainWindow):
         grid = getattr(self, "merge_grid", None)
         if btn is None or grid is None:
             return
-        count = len(grid.selected_ids())
         show = bool(getattr(self, "_merge_mode", False)) and \
-            grid.is_selection_mode() and count > 0
+            grid.is_selection_mode() and bool(grid.selected_ids())
         btn.setVisible(show)
-        btn.setToolTip(f"Remove {count} selected PDF{'s' if count != 1 else ''}")
         btn.raise_()
         self._position_divider_button()
 
