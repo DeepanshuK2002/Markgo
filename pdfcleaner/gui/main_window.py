@@ -494,20 +494,56 @@ class _ResetDialog(_PopupCard):
 
 
 class _MergePreviewDialog(_PopupCard):
-    """Scrollable in-app preview of a single PDF (merge mode).
+    """Crisp, zoomable in-app PDF preview (merge mode).
 
-    Leaves a 15% margin above and below the popup (at least 2%) and scales
-    each page to fit the full viewport so a whole page is visible at once.
+    Fills 98% of the window width (1% side margins) and 96% of its height
+    (2% top/bottom margins). At 100% the whole page fits the viewport; pages
+    are supersampled for a sharp look, and zoom controls enlarge them.
     """
 
-    MARGIN = 0.15  # 20% - 5%; never below 2%
+    SIDE_MARGIN = 0.01
+    VERT_MARGIN = 0.02
+    ZOOM_STEPS = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)
 
     def __init__(self, path: Path, parent=None):
         super().__init__(f"Preview: {path.name}", parent)
+        self._path = Path(path)
+        self._zoom = 1.0
+        self._supersample = 2.0
         w, h, x, y = self._geometry_for(parent)
         self.setFixedSize(w, h)
         self.move(x, y)
+
         body = self.body()
+        zoom_row = QHBoxLayout()
+        zoom_row.setSpacing(6)
+        caption = QLabel("Zoom")
+        caption.setObjectName("hint")
+        zoom_row.addWidget(caption)
+        out_btn = QPushButton("−")
+        out_btn.setObjectName("popupZoomBtn")
+        out_btn.setFixedSize(24, 24)
+        out_btn.setToolTip("Zoom out")
+        out_btn.clicked.connect(self.zoom_out)
+        self.zoom_label = QLabel("100%")
+        self.zoom_label.setObjectName("popupZoomLabel")
+        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_label.setFixedWidth(46)
+        in_btn = QPushButton("+")
+        in_btn.setObjectName("popupZoomBtn")
+        in_btn.setFixedSize(24, 24)
+        in_btn.setToolTip("Zoom in")
+        in_btn.clicked.connect(self.zoom_in)
+        fit_btn = QPushButton("Fit")
+        fit_btn.setObjectName("popupZoomBtn")
+        fit_btn.setFixedSize(34, 24)
+        fit_btn.setToolTip("Fit the whole page")
+        fit_btn.clicked.connect(self.zoom_fit)
+        for widget in (out_btn, self.zoom_label, in_btn, fit_btn):
+            zoom_row.addWidget(widget)
+        zoom_row.addStretch(1)
+        body.insertLayout(1, zoom_row)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -517,45 +553,95 @@ class _MergePreviewDialog(_PopupCard):
         col.setSpacing(12)
         scroll.setWidget(host)
         body.addWidget(scroll, 1)
-        # fit the whole page inside the scroll viewport (width AND height)
-        avail_w = max(200, w - 60)
-        avail_h = max(160, h - 78)
+        self._scroll = scroll
+        self._col = col
+        self._render()
+
+    def _set_zoom(self, zoom: float) -> None:
+        if abs(zoom - self._zoom) < 1e-6:
+            return
+        self._zoom = zoom
+        self._render()
+
+    def zoom_in(self) -> None:
+        nxt = [z for z in self.ZOOM_STEPS if z > self._zoom + 1e-6]
+        if nxt:
+            self._set_zoom(nxt[0])
+
+    def zoom_out(self) -> None:
+        prev = [z for z in self.ZOOM_STEPS if z < self._zoom - 1e-6]
+        if prev:
+            self._set_zoom(prev[-1])
+
+    def zoom_fit(self) -> None:
+        self._set_zoom(1.0)
+
+    def _render(self) -> None:
+        while self._col.count():
+            item = self._col.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        pos = self._scroll.verticalScrollBar().value()
+        # space for the title row, zoom row and dialog margins
+        avail_w = max(200, self.width() - 60)
+        avail_h = max(160, self.height() - 112)
         try:
             import pymupdf
-            doc = pymupdf.open(str(path))
+            doc = pymupdf.open(str(self._path))
             try:
                 for i in range(doc.page_count):
                     page = doc.load_page(i)
-                    zoom = min(avail_w / max(page.rect.width, 1),
-                               avail_h / max(page.rect.height, 1))
+                    fit = min(avail_w / max(page.rect.width, 1),
+                              avail_h / max(page.rect.height, 1))
+                    scale = fit * self._zoom
+                    # supersample so text and lines stay sharp on screen
+                    ss = self._supersample
+                    pix_scale = scale * ss
+                    max_dim = 3600
+                    biggest = max(page.rect.width, page.rect.height)
+                    if biggest * pix_scale > max_dim:
+                        pix_scale = max_dim / biggest
+                        ss = pix_scale / max(scale, 1e-6)
                     pix = page.get_pixmap(
-                        matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
-                    pm = QPixmap()
-                    pm.loadFromData(pix.tobytes("png"), "PNG")
+                        matrix=pymupdf.Matrix(pix_scale, pix_scale), alpha=False)
+                    raw = QPixmap()
+                    raw.loadFromData(pix.tobytes("png"), "PNG")
+                    # QLabel.setPixmap drops devicePixelRatio, so downsample
+                    # the supersampled render explicitly for a sharp page
+                    logical_w = max(1, round(page.rect.width * scale))
+                    logical_h = max(1, round(page.rect.height * scale))
+                    pm = raw.scaled(
+                        QSize(logical_w, logical_h),
+                        Qt.AspectRatioMode.IgnoreAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation)
                     lbl = QLabel()
                     lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter)
                     lbl.setPixmap(pm)
-                    col.addWidget(lbl)
+                    self._col.addWidget(lbl)
             finally:
                 doc.close()
         except Exception as exc:
             err = QLabel(f"Could not open PDF: {exc}")
             err.setWordWrap(True)
             err.setObjectName("hint")
-            col.addWidget(err)
-        col.addStretch(1)
+            self._col.addWidget(err)
+        self._col.addStretch(1)
+        self.zoom_label.setText(f"{int(self._zoom * 100)}%")
+        self._scroll.verticalScrollBar().setValue(pos)
 
     @classmethod
     def _geometry_for(cls, parent) -> tuple[int, int, int, int]:
-        """70% of the window height -> 15% top/bottom margin (>= 2%)."""
+        """1% margin on both sides, 2% above and below the app window."""
         if parent is not None:
             g = parent.geometry()
-            margin = max(0.02, cls.MARGIN)
-            w = max(360, min(820, int(g.width() * 0.62)))
-            h = max(260, min(int(g.height() * (1 - 2 * margin)),
-                             int(g.height() * 0.96)))
-            return w, h, g.x() + (g.width() - w) // 2, g.y() + int(g.height() * margin)
-        return 720, 640, 0, 0
+            sm, vm = cls.SIDE_MARGIN, cls.VERT_MARGIN
+            w = max(360, int(g.width() * (1 - 2 * sm)))
+            h = max(260, int(g.height() * (1 - 2 * vm)))
+            x = g.x() + int(g.width() * sm)
+            y = g.y() + int(g.height() * vm)
+            return w, h, x, y
+        return 960, 700, 0, 0
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
         super().showEvent(event)
@@ -1755,7 +1841,7 @@ class MainWindow(QMainWindow):
         popup.exec()
 
     def _position_divider_button(self) -> None:
-        """Place the sidebar icons at the left edge (watermark) or right (merge)."""
+        """Keep the sidebar icons pinned to the right margin of the left pane."""
         btn = getattr(self, "divider_btn", None)
         if btn is None:
             return
@@ -1764,9 +1850,10 @@ class MainWindow(QMainWindow):
         left = sizes[0] if (self.sidebar_action.isChecked() and len(sizes) == 2) \
             else self._splitter.width()
         margin = int(left * 0.01)
-        # watermark page: left margin; merge page: right margin of left pane
-        x = margin if not getattr(self, "_merge_mode", False) \
-            else left - btn.width() - margin
+        # ignore transient zero/tiny layouts so the icons never jump to x=0
+        if left < btn.width() + margin + 40:
+            return
+        x = left - btn.width() - margin
         btn.move(geo.x() + max(0, x), geo.y() + 14)
         btn.raise_()
         px = geo.x() + max(0, x)

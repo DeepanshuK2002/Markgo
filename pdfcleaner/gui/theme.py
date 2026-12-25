@@ -308,6 +308,24 @@ def stylesheet(dark: bool = False) -> str:
         background: {p['hover']};
         border-radius: 5px;
     }}
+    QPushButton#popupZoomBtn {{
+        background: {p['quinary']};
+        border: 1px solid {p['border']};
+        border-radius: 5px;
+        color: {p['primary']};
+        font-size: 12px;
+        font-weight: 600;
+        padding: 0;
+    }}
+    QPushButton#popupZoomBtn:hover {{
+        background: {p['hover']};
+        border-color: {p['focus']};
+    }}
+    QLabel#popupZoomLabel {{
+        color: {p['primary']};
+        font-size: {TYPE['callout']}px;
+        font-weight: 600;
+    }}
     QPushButton#dangerButton {{
         background: {p['red']};
         color: {p['page']};

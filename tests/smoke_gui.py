@@ -195,13 +195,25 @@ def main() -> int:
     labels = [l for l in dlg.findChildren(QLabel) if l.pixmap()]
     assert labels, "pages rendered in popup"
     win_geo = window.geometry()
-    assert abs(dlg.y() - win_geo.y() - int(win_geo.height() * 0.15)) <= 2, \
-        "preview popup has 15% top margin"
+    assert abs(dlg.x() - win_geo.x() - int(win_geo.width() * 0.01)) <= 2, \
+        "preview popup has 1% side margin"
+    assert abs(dlg.y() - win_geo.y() - int(win_geo.height() * 0.02)) <= 2, \
+        "preview popup has 2% top margin"
     assert abs(win_geo.y() + win_geo.height() - dlg.y() - dlg.height()
-               - int(win_geo.height() * 0.15)) <= 2, "15% bottom margin"
+               - int(win_geo.height() * 0.02)) <= 2, "2% bottom margin"
+    assert dlg.x() >= win_geo.x() and dlg.y() >= win_geo.y()
+    assert dlg.x() + dlg.width() <= win_geo.x() + win_geo.width()
+    assert dlg.y() + dlg.height() <= win_geo.y() + win_geo.height()
     assert all(l.pixmap().height() <= scroll.viewport().height()
                and l.pixmap().width() <= scroll.viewport().width()
                for l in labels), "whole page fits in preview viewport"
+    assert dlg.zoom_label.text() == "100%"
+    dlg.zoom_in()
+    app.processEvents()
+    assert dlg.zoom_label.text() == "125%", "zoom in available"
+    dlg.zoom_fit()
+    app.processEvents()
+    assert dlg.zoom_label.text() == "100%", "fit restores whole page"
     dlg.close()
     assert window._merge_mode, "card preview does not leave merge view"
 
@@ -236,6 +248,16 @@ def main() -> int:
     assert window.drop_header.isVisible()
     assert window.clean_btn.text() == "Clean PDFs"
     assert window._splitter.sizes()[1] == right_wm, "sidebar width restored"
+    # icons never jump to the left margin across repeated mode switches
+    for _ in range(3):
+        window._toggle_merge_mode()
+        app.processEvents()
+        assert (window.divider_btn.x() + window.divider_btn.width()
+                >= window._splitter.widget(0).width() - 20), "right margin in merge"
+        window._toggle_merge_mode()
+        app.processEvents()
+        assert (window.divider_btn.x() + window.divider_btn.width()
+                >= window._splitter.widget(0).width() - 20), "right margin in watermark"
 
     # plus add-more button: visible only after at least one file
     assert window.add_circle_btn.isVisible(), "plus shown with files"
@@ -246,10 +268,10 @@ def main() -> int:
     assert (window.add_circle_btn.objectName()
             == window.divider_btn.objectName()), "same hover as sidebar collapse"
     left_pane = window._splitter.widget(0).width()
-    assert (window.divider_btn.x() <= 20
+    assert (window.divider_btn.x() + window.divider_btn.width() >= left_pane - 20
             and window.shift_btn.x() == window.divider_btn.x()
             and window.add_circle_btn.x() == window.divider_btn.x()), \
-        "watermark icons aligned to the left margin"
+        "watermark icons pinned to the right margin"
     window._remove_rows(list(range(window.file_list.count())))
     app.processEvents()
     assert not window.add_circle_btn.isVisible(), "plus hidden when empty"
