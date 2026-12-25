@@ -1121,8 +1121,9 @@ class MainWindow(QMainWindow):
         self.sort_btn.raise_()
 
         # plus-circle: append more PDFs (both pages), shown once a file exists
+        # shares the sidebar collapse button's soft-glow hover (no border box)
         self.add_circle_btn = _GlowButton(content)
-        self.add_circle_btn.setObjectName("shiftBtn")
+        self.add_circle_btn.setObjectName("dividerBtn")
         self.add_circle_btn.setFixedSize(30, 30)
         self.add_circle_btn.setIcon(self._icon("plus-circle.svg"))
         self.add_circle_btn.setIconSize(QSize(18, 18))

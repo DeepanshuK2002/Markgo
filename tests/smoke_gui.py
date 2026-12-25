@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt  # noqa: E402
+from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea  # noqa: E402
 
@@ -224,6 +225,8 @@ def main() -> int:
     # plus-circle add-more button: visible only after at least one file
     assert window.add_circle_btn.isVisible(), "plus-circle shown with files"
     assert window.add_circle_btn.y() > window.shift_btn.y(), "below sidebar icons"
+    assert (window.add_circle_btn.objectName()
+            == window.divider_btn.objectName()), "same hover as sidebar collapse"
     window._remove_rows(list(range(window.file_list.count())))
     app.processEvents()
     assert not window.add_circle_btn.isVisible(), "plus-circle hidden when empty"
@@ -233,11 +236,28 @@ def main() -> int:
     app.processEvents()
     assert hasattr(window.file_list, "_header_more_rect"), "header 3-dot button"
     assert not hasattr(window.file_list, "_header_delete_rect"), "no header delete icon"
-    from pdfcleaner.gui.widgets import _HeaderMoreMenu, _RowMenuItem
+    from pdfcleaner.gui.widgets import _HeaderMoreMenu, _RowMenu, _RowMenuItem
     menu = _HeaderMoreMenu(True, window.file_list)
     assert [i._text for i in menu.findChildren(_RowMenuItem)] == [
         "Delete selected", "Merge selected"]
     menu.close()
+    # both dropdowns stay inside the window frame
+    frame = window.frameGeometry()
+    for rect in (window.file_list._header_more_rect(),
+                 window.file_list._dots_rect(window.file_list.HEADER_H)):
+        ev = QMouseEvent(QMouseEvent.Type.MouseButtonPress, rect.center(),
+                         Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier)
+        window.file_list.mousePressEvent(ev)
+        app.processEvents()
+        pop = next(m for m in QApplication.topLevelWidgets()
+                   if isinstance(m, (_HeaderMoreMenu, _RowMenu))
+                   and m.isVisible())
+        g = pop.geometry()
+        assert (g.left() >= frame.left() and g.right() <= frame.right()
+                and g.top() >= frame.top() and g.bottom() <= frame.bottom()), \
+            "dropdown stays inside the software frame"
+        pop.close()
     for item_id in list(window.merge_grid.order()):
         window.merge_grid.remove(item_id)
     app.processEvents()

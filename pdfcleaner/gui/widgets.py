@@ -874,11 +874,34 @@ class FileList(QWidget):
         for dy in (-5, 0, 5):
             painter.drawEllipse(QPoint(cx, cy + dy), 1.4, 1.4)
 
+    def _popup_inside_frame(self, menu: QWidget, pos: QPoint) -> None:
+        """Show ``menu`` fully inside the app frame (windowed or maximized)."""
+        menu.adjustSize()
+        win = self.window()
+        frame = win.frameGeometry()
+        screen = win.screen()
+        avail = screen.availableGeometry() if screen is not None else frame
+        left = max(frame.left(), avail.left()) + 8
+        right = min(frame.right(), avail.right()) - 8
+        top = max(frame.top(), avail.top()) + 8
+        bottom = min(frame.bottom(), avail.bottom()) - 8
+        if right < left or bottom < top:
+            left, right = avail.left() + 8, avail.right() - 8
+            top, bottom = avail.top() + 8, avail.bottom() - 8
+        anchor = self.mapToGlobal(pos)
+        x = max(left, min(anchor.x(), right - menu.width() + 1))
+        y = anchor.y() + 4
+        if y + menu.height() > bottom:
+            y = anchor.y() - menu.height() - 4
+        y = max(top, min(y, bottom - menu.height() + 1))
+        menu.move(QPoint(x, y))
+        menu.show()
+
     def _show_header_more_menu(self, pos: QPoint) -> None:
         menu = _HeaderMoreMenu(bool(self._selected), self)
         menu.deleteSelectedRequested.connect(self.deleteSelectedRequested)
         menu.mergeSelectedRequested.connect(self.mergeSelectedRequested)
-        menu.popup(self.mapToGlobal(pos))
+        self._popup_inside_frame(menu, pos)
 
     def _paint_row_actions(self, painter: QPainter, index: int, top: int) -> None:
         p = theme.current_palette()
@@ -939,8 +962,7 @@ class FileList(QWidget):
             menu.takeToWatermarkRequested.connect(
                 lambda: self.takeToWatermarkRequested.emit(row))
         menu.selectRequested.connect(lambda: self._select_more(row))
-        x = max(0, min(pos.x(), self.width() - _RowMenu.WIDTH))
-        menu.popup(self.mapToGlobal(QPoint(x, pos.y() + 4)))
+        self._popup_inside_frame(menu, pos)
 
     @staticmethod
     def _status_colors(status: str) -> tuple[QColor, QColor]:
