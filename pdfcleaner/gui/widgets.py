@@ -1739,10 +1739,16 @@ class MergeDropZone(QWidget):
         painter.end()
 
 
-# merge card geometry (fixed design tokens for the grid)
-CARD_W, CARD_H = 148, 238       # card box
-THUMB_W, THUMB_H = 126, 176     # first-page preview area
+# merge card geometry (design tokens for the grid; the card grows to
+# fill the available row width while keeping this aspect)
+CARD_W = 148                    # minimum card width
+THUMB_W, THUMB_H = 126, 176     # first-page preview at the minimum size
 CARD_R = 10                     # card corner radius
+CARD_PAD = 10                   # inner padding around the thumbnail
+# fixed block below the thumb: pad + spacing + name + spacing + meta +
+# spacing + order number + pad
+CARD_TEXT_H = 10 + 9 + 16 + 3 + 14 + 4 + 16 + 10
+CARD_H = THUMB_H + CARD_TEXT_H  # card height at the minimum width
 CARD_MIME = "application/x-markgo-merge-card"
 
 
@@ -1827,9 +1833,14 @@ class _ThumbPane(QFrame):
         self._pm: Optional[QPixmap] = None
         self._failed = False
         self.spinner = _Spinner(self)
-        self.spinner.move((THUMB_W - self.spinner.width()) // 2,
-                          (THUMB_H - self.spinner.height()) // 2)
+        self.spinner.move((self.width() - self.spinner.width()) // 2,
+                          (self.height() - self.spinner.height()) // 2)
         self.spinner.start()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().resizeEvent(event)
+        self.spinner.move((self.width() - self.spinner.width()) // 2,
+                          (self.height() - self.spinner.height()) // 2)
 
     def set_thumb(self, pm: QPixmap) -> None:
         self._pm = pm
@@ -1847,28 +1858,29 @@ class _ThumbPane(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         p = theme.current_palette()
+        w, h = self.width(), self.height()
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(QColor(p["border"]), 1))
         painter.setBrush(QColor(p["elevated"]))
         painter.drawRoundedRect(rect, 8, 8)
         pm = self._pm
         if pm is not None and not pm.isNull():
-            max_w, max_h = THUMB_W - 12, THUMB_H - 12
+            max_w, max_h = w - 12, h - 12
             if pm.width() > max_w or pm.height() > max_h:
                 pm = pm.scaled(max_w, max_h,
                                Qt.AspectRatioMode.KeepAspectRatio,
                                Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap(QPointF((THUMB_W - pm.width()) / 2,
-                                       (THUMB_H - pm.height()) / 2), pm)
+            painter.drawPixmap(QPointF((w - pm.width()) / 2,
+                                       (h - pm.height()) / 2), pm)
         elif self._failed:
             # dim document outline so a broken file still reads as a PDF
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor(p["tertiary"]), 1.4))
             painter.drawRoundedRect(
-                QRectF(THUMB_W / 2 - 22, THUMB_H / 2 - 28, 44, 56), 4, 4)
+                QRectF(w / 2 - 22, h / 2 - 28, 44, 56), 4, 4)
             painter.setFont(_font(11, 600))
             painter.setPen(QColor(p["tertiary"]))
-            painter.drawText(QRectF(0, THUMB_H / 2 + 34, THUMB_W, 16),
+            painter.drawText(QRectF(0, h / 2 + 34, w, 16),
                              Qt.AlignmentFlag.AlignCenter, "PDF")
         painter.end()
 
@@ -1891,16 +1903,16 @@ class PdfCard(QFrame):
         self._highlight = False
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(CARD_PAD, CARD_PAD, CARD_PAD, CARD_PAD)
         layout.setSpacing(0)
 
         self.thumb = _ThumbPane()
-        close = QPushButton("×", self.thumb)
-        close.setObjectName("mergeCardClose")
-        close.setFixedSize(18, 18)
-        close.setCursor(Qt.CursorShape.PointingHandCursor)
-        close.move(THUMB_W - 24, 4)
-        close.clicked.connect(
+        self.close_btn = QPushButton("×", self.thumb)
+        self.close_btn.setObjectName("mergeCardClose")
+        self.close_btn.setFixedSize(18, 18)
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.move(THUMB_W - 24, 4)
+        self.close_btn.clicked.connect(
             lambda checked=False, i=item_id: self.removeRequested.emit(i))
         layout.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addSpacing(9)
@@ -1915,6 +1927,29 @@ class PdfCard(QFrame):
         meta.setObjectName("mergeCardMeta")
         meta.setFixedHeight(14)
         layout.addWidget(meta)
+        layout.addSpacing(4)
+
+        # sequential merge-order number below the card's content
+        self.pos_label = QLabel("1")
+        self.pos_label.setObjectName("mergeCardPos")
+        self.pos_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pos_label.setFixedHeight(16)
+        layout.addWidget(self.pos_label)
+
+    # ------------------------------------------------------------- sizing
+    def set_card_size(self, w: int, h: int) -> None:
+        """Grow/shrink the card so a row fills the available width."""
+        if self.width() == w and self.height() == h:
+            return
+        self.setFixedSize(w, h)
+        thumb_w = max(40, w - 2 * CARD_PAD)
+        thumb_h = max(40, h - CARD_TEXT_H)
+        self.thumb.setFixedSize(thumb_w, thumb_h)
+        self.close_btn.move(max(0, thumb_w - 24), 4)
+
+    def set_position(self, n: int) -> None:
+        """Show this card's place in the merge order."""
+        self.pos_label.setText(str(n))
 
     # ---------------------------------------------------------- preview
     def set_thumb(self, pm: QPixmap) -> None:
@@ -2041,6 +2076,7 @@ class MergeGrid(QWidget):
     """
 
     orderChanged = Signal(list)
+    layoutChanged = Signal()   # card sizes/rows changed -> recheck scroll
 
     PAD = 12
     GAP = 12
@@ -2061,6 +2097,7 @@ class MergeGrid(QWidget):
         self._thumb_pending: set[str] = set()
         self._thumb_sig = _ThumbSignals()
         self._thumb_sig.ready.connect(self._on_thumb_ready)
+        self._box = (0, 0, 0)  # last (cols, card_w, card_h) applied
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     # --------------------------------------------------------------- api
@@ -2150,27 +2187,51 @@ class MergeGrid(QWidget):
         self.orderChanged.emit(list(order))
 
     # ------------------------------------------------------------- layout
-    def _column_count(self) -> int:
+    def _card_box(self) -> tuple[int, int, int]:
+        """(columns, card width, card height) for the current width.
+
+        Cards fill the row: the column count comes from the minimum card
+        width, then each card grows to use the whole row so there is no
+        dead space next to the dashed border.
+        """
         width = self.width()
         if width <= 1:
-            width = self.sizeHint().width()
-        return max(1, (width - 2 * self.PAD + self.GAP) // (CARD_W + self.GAP))
+            width = 600
+        avail = max(CARD_W, width - 2 * self.PAD)
+        cols = max(1, (avail + self.GAP) // (CARD_W + self.GAP))
+        card_w = (avail - (cols - 1) * self.GAP) // cols
+        thumb_w = max(40, card_w - 2 * CARD_PAD)
+        thumb_h = int(round(thumb_w * THUMB_H / THUMB_W))
+        return cols, card_w, thumb_h + CARD_TEXT_H
 
     def _relayout(self) -> None:
-        cols = self._column_count()
+        cols, card_w, card_h = self._card_box()
         self._cols = cols
+        self._box = (cols, card_w, card_h)
         for i, item_id in enumerate(self._order):
             card = self._cards.get(item_id)
             if card is None:
                 continue
+            card.set_card_size(card_w, card_h)
+            card.set_position(i + 1)
             self._layout.removeWidget(card)
             self._layout.addWidget(card, i // cols, i % cols,
                                    Qt.AlignmentFlag.AlignLeft
                                    | Qt.AlignmentFlag.AlignTop)
+        # explicit minimum height: a QScrollArea derives its scroll
+        # extent from qSmartMinSize(), and the layout's cached minimum
+        # is stale right after reflowing, so tall grids get clipped
+        # without this floor
+        rows = (len(self._order) + cols - 1) // cols if self._order else 0
+        content_h = rows * card_h + max(0, rows - 1) * self.GAP
+        self.setMinimumSize(QSize(0, content_h + 2 * self.PAD))
+        # the layout minimum changed: the hosting scroll area must
+        # re-evaluate its scroll extent or tall grids get clipped
+        self.layoutChanged.emit()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
         super().resizeEvent(event)
-        if self._column_count() != self._cols:
+        if self._card_box() != self._box:
             self._relayout()
 
     # --------------------------------------------------------- thumbnails

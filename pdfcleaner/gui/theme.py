@@ -394,6 +394,13 @@ def stylesheet(dark: bool = False) -> str:
         background: {p['active']};
         color: {p['red']};
     }}
+    QLabel#mergeCardPos {{
+        color: {p['key']};
+        font-size: {TYPE['subhead']}px;
+        font-weight: 600;
+        background: transparent;
+        border: none;
+    }}
     QLabel#hint {{
         color: {p['tertiary']};
         font-size: {TYPE['callout']}px;
@@ -445,6 +452,16 @@ def stylesheet(dark: bool = False) -> str:
     }}
     QToolButton#dividerBtn:hover {{ background: transparent; }}
     QToolButton#dividerBtn:focus {{ border: 1px solid {p['focus']}; }}
+
+    QToolButton#shiftBtn {{
+        background: transparent;
+        border: none;
+        border-radius: 6px;
+        padding: 0;
+    }}
+    QToolButton#shiftBtn:hover {{ background: transparent; }}
+    QToolButton#shiftBtn:focus {{ border: 1px solid {p['focus']}; }}
+    QToolButton#shiftBtn:disabled {{ background: transparent; }}
 
     QMenu {{
         background: {p['elevated']};

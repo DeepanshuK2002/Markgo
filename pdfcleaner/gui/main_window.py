@@ -764,6 +764,9 @@ class MainWindow(QMainWindow):
         self._merge_mode = False
         self._merge_dir: Optional[Path] = None
         self._merge_paths: list[Path] = []
+        # shift-handoff state: the last merged PDF and the cleaned outputs
+        self._merged_output: Optional[Path] = None
+        self._cleaned_outputs: list[Path] = []
         saved_output = self._settings.value("output/dir", "", type=str)
         self._output_dir: Optional[Path] = (
             Path(saved_output) if saved_output else self._default_output_dir())
@@ -823,6 +826,8 @@ class MainWindow(QMainWindow):
         self.merge_drop_zone.pathsDropped.connect(self._merge_paths_dropped)
         self.merge_grid = MergeGrid()
         self.merge_grid.orderChanged.connect(self._merge_order_changed)
+        # card size/row changes must recheck the grid's scroll extent
+        self.merge_grid.layoutChanged.connect(self._sync_merge_scroll)
         self.merge_out_row = MergeOutputRow()
         self.merge_out_row.folderRequested.connect(self._merge_choose_output_folder)
         self._merge_dir = self._default_merge_dir()
@@ -852,7 +857,6 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(self.merge_out_row)
 
         self.file_list = FileList()
-        self.file_list.setVisible(False)
         self.file_list.selectionChanged.connect(self._selection_changed)
         self.file_list.removeRequested.connect(self._remove_rows)
         self.file_list.renameRequested.connect(self._rename_row)
@@ -862,8 +866,17 @@ class MainWindow(QMainWindow):
         self.file_list.openPdfRequested.connect(self._open_pdf)
         self.file_list.openDownloadRequested.connect(self._open_download_folder)
         self.file_list.deleteSelectedRequested.connect(self._remove_selected)
-        side_layout.addWidget(self.file_list)
-        side_layout.addStretch(1)
+        # the table lives in a scroll area so a long queue scrolls instead
+        # of getting stuck past the bottom of the sidebar
+        self.table_scroll = QScrollArea()
+        self.table_scroll.setObjectName("tableScroll")
+        self.table_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.table_scroll.setWidgetResizable(True)
+        self.table_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table_scroll.setWidget(self.file_list)
+        self.table_scroll.setVisible(False)
+        side_layout.addWidget(self.table_scroll, 1)
 
         self.warning_label = QLabel("")
         self.warning_label.setObjectName("sideWarning")
@@ -912,16 +925,22 @@ class MainWindow(QMainWindow):
         left_layout.setSpacing(0)
 
         self.merge_drop_zone.setObjectName("mergeDropZone")
+        self.merge_drop_zone.installEventFilter(self)
         inner = QVBoxLayout(self.merge_drop_zone)
-        # 5% boundary on all sides (percentage of the pane)
+        # margins track the painted 5% dashed border (kept in sync in
+        # eventFilter so cards never cross or drift from the border)
         inner.setContentsMargins(40, 36, 40, 36)
         inner.setSpacing(12)
 
-        # drop text + Add PDFs button centred both horizontally and
-        # vertically inside the dashed border; clicking the empty section
-        # opens the file picker, and card rows replace them once files
-        # are added
-        inner.addStretch(1)
+        # empty state: dimmed drop text + big centred button, centred
+        # vertically and horizontally inside the dashed border; clicking
+        # anywhere in the empty section opens the file picker
+        self.merge_empty = QWidget()
+        self.merge_empty.setObjectName("mergeEmpty")
+        empty_layout = QVBoxLayout(self.merge_empty)
+        empty_layout.setContentsMargins(0, 0, 0, 0)
+        empty_layout.setSpacing(12)
+        empty_layout.addStretch(1)
 
         self.merge_drop_hint = QLabel("Drop your file here to merge")
         self.merge_drop_hint.setObjectName("mergeDropHint")
@@ -929,7 +948,7 @@ class MainWindow(QMainWindow):
         self.merge_drop_hint.setWordWrap(True)
         self.merge_drop_hint.setStyleSheet(
             "color: color-mix(in srgb, var(--systemTertiary) 60%, transparent);")
-        inner.addWidget(self.merge_drop_hint)
+        empty_layout.addWidget(self.merge_drop_hint)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
@@ -938,23 +957,26 @@ class MainWindow(QMainWindow):
         self.merge_add_btn.clicked.connect(self._choose_merge_files)
         btn_row.addWidget(self.merge_add_btn)
         btn_row.addStretch(1)
-        inner.addLayout(btn_row)
+        empty_layout.addLayout(btn_row)
+
+        empty_layout.addStretch(1)
+        inner.addWidget(self.merge_empty, 1)
 
         # clicking anywhere in the empty drop section opens the picker
         self.merge_drop_zone.clicked.connect(self._on_merge_zone_clicked)
 
+        # cards start at the top-left, fill the width row by row and
+        # scroll vertically only when they outgrow the dashed border
         self.merge_scroll = QScrollArea()
         self.merge_scroll.setObjectName("mergeScroll")
         self.merge_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.merge_scroll.setWidgetResizable(True)
+        self.merge_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.merge_scroll.setWidget(self.merge_grid)
-        # two rows of preview cards visible, the rest scrolls
-        self.merge_scroll.setMaximumHeight(520)
         self.merge_scroll.hide()
-        inner.addSpacing(4)
-        inner.addWidget(self.merge_scroll, 0)
+        inner.addWidget(self.merge_scroll, 1)
 
-        inner.addStretch(1)
         left_layout.addWidget(self.merge_drop_zone, 1)
 
         # ---- settings menu (gear) ---------------------------------------
@@ -981,6 +1003,19 @@ class MainWindow(QMainWindow):
         self.divider_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.divider_btn.clicked.connect(self._on_divider_clicked)
         self.divider_btn.raise_()
+
+        # shift handoff: sits below the divider/eye icon and moves the
+        # finished file to the other page (merge -> watermark remover,
+        # cleaned PDFs -> merge). Grey until the handoff is possible.
+        self.shift_btn = _GlowButton(content)
+        self.shift_btn.setObjectName("shiftBtn")
+        self.shift_btn.setFixedSize(30, 30)
+        self.shift_btn.setIcon(self._icon("shift.svg"))
+        self.shift_btn.setIconSize(QSize(18, 18))
+        self.shift_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.shift_btn.clicked.connect(self._on_shift_clicked)
+        self.shift_btn.setEnabled(False)
+        self.shift_btn.raise_()
         self._splitter.installEventFilter(self)
         self._splitter.splitterMoved.connect(lambda *_: self._position_divider_button())
 
@@ -1489,6 +1524,47 @@ class MainWindow(QMainWindow):
             shown = self.sidebar_action.isChecked()
             icon = "panel-right.svg" if shown else "panel-right-closed.svg"
         self.divider_btn.setIcon(self._icon(icon))
+        self._update_shift_button()
+
+    def _update_shift_button(self) -> None:
+        """Grey out the shift icon until a handoff is actually possible."""
+        if self._merge_mode:
+            ready = (self._merged_output is not None
+                     and self._merged_output.exists())
+            tip = ("Merge the PDFs first, then send the merged file to "
+                   "the watermark remover."
+                   if not ready else
+                   "Send the merged PDF to the watermark remover")
+        else:
+            ready = len([p for p in self._cleaned_outputs
+                         if p.exists()]) >= 2
+            tip = ("Clean at least two PDFs first, then send the "
+                   "cleaned files to the merge page."
+                   if not ready else
+                   "Send the cleaned PDFs to the merge page")
+        self.shift_btn.setEnabled(ready)
+        self.shift_btn.setIcon(
+            self._icon("shift-active.svg" if ready else "shift.svg"))
+        self.shift_btn.setToolTip(tip)
+
+    def _on_shift_clicked(self) -> None:
+        """Hand the finished file(s) over to the other page."""
+        if self._merge_mode:
+            target = self._merged_output
+            if target is None or not target.exists():
+                self._show_warning("Merge the PDFs first.")
+                return
+            self._exit_merge_mode()
+            self.add_paths([target])
+            self._show_warning(f"{target.name} added to the watermark remover.")
+        else:
+            outs = [p for p in self._cleaned_outputs if p.exists()]
+            if len(outs) < 2:
+                self._show_warning("Clean at least two PDFs first.")
+                return
+            self._add_merge_paths(outs)
+            self._enter_merge_mode()
+            self._show_warning(f"{len(outs)} cleaned PDF(s) added to merge.")
 
     def _on_divider_clicked(self) -> None:
         if self._merge_mode:
@@ -1509,6 +1585,10 @@ class MainWindow(QMainWindow):
         x = left - btn.width() - margin
         btn.move(geo.x() + max(0, x), geo.y() + 14)
         btn.raise_()
+        shift = getattr(self, "shift_btn", None)
+        if shift is not None:
+            shift.move(geo.x() + max(0, x), geo.y() + 14 + 30 + 8)
+            shift.raise_()
 
     def _zoom_preview(self, factor: float) -> None:
         compare = self.preview.compare
@@ -1590,7 +1670,15 @@ class MainWindow(QMainWindow):
 
     def _update_table_visibility(self) -> None:
         """The queue table only exists on screen once there is a file."""
-        self.file_list.setVisible(self.file_list.count() > 0)
+        if self.file_list.count() > 0:
+            # the table has no layout, so give the scroll area an
+            # explicit minimum height matching the row count; without
+            # it a long queue gets clamped to the viewport (no scroll)
+            hint = self.file_list.sizeHint()
+            self.file_list.setMinimumSize(QSize(0, max(0, hint.height())))
+            # recompute the scroll extent for the new row count
+            self.table_scroll.setWidgetResizable(True)
+        self.table_scroll.setVisible(self.file_list.count() > 0)
 
     def add_paths(self, paths: list[Path]) -> None:
         # Merge mode has its own independent queue/state.
@@ -1661,11 +1749,27 @@ class MainWindow(QMainWindow):
 
     def _sync_merge_scroll(self) -> None:
         has_rows = self.merge_grid.count() > 0
+        # with files only the cards remain, starting at the top-left and
+        # scrolling inside the dashed border; without them the centred
+        # empty state (hint + big button) fills the zone
         self.merge_scroll.setVisible(has_rows)
-        # empty state: drop text + big centred button; with files only the
-        # cards remain (add via the right-bar button or drag and drop)
-        self.merge_drop_hint.setVisible(not has_rows)
-        self.merge_add_btn.setVisible(not has_rows)
+        self.merge_empty.setVisible(not has_rows)
+        # recompute the scroll extent for the current card sizes/rows
+        # (idempotent; keeps the grid from being clamped to the viewport)
+        self.merge_scroll.setWidgetResizable(True)
+
+    def _sync_drop_margins(self) -> None:
+        """Keep the zone's content inside the painted 5% dashed border."""
+        layout = self.merge_drop_zone.layout()
+        if layout is None:
+            return
+        rect = self.merge_drop_zone.rect()
+        mx = max(12, int(rect.width() * 0.05))
+        my = max(12, int(rect.height() * 0.05))
+        margins = layout.contentsMargins()
+        if (margins.left(), margins.top(),
+                margins.right(), margins.bottom()) != (mx, my, mx, my):
+            layout.setContentsMargins(mx, my, mx, my)
 
     def _on_merge_zone_clicked(self) -> None:
         # the file picker opens only while the merge queue is empty
@@ -1970,7 +2074,7 @@ class MainWindow(QMainWindow):
         self.preview.hide()
         # the right sidebar: dashed add row above the output name
         self.drop_header.show()
-        self.file_list.hide()
+        self.table_scroll.hide()
         self._hide_warning()
         self.merge_out_row.show()
         # the bottom action becomes "Merge PDFs"
@@ -2012,6 +2116,8 @@ class MainWindow(QMainWindow):
             self.merge_grid.add(path, str(pages or "-"), size)
         self._sync_merge_output_name()
         self._sync_merge_scroll()
+        # rebuilt content starts at the top-left
+        self.merge_scroll.verticalScrollBar().setValue(0)
 
     def _merge_order_changed(self, order: list[int]) -> None:
         paths = [self.merge_grid.path_at(i) for i in order]
@@ -2059,6 +2165,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self._show_warning(f"Merge failed: {exc}")
             return
+        self._merged_output = target
+        self._update_shift_button()
         self._show_warning(f"Merged {len(paths)} PDF(s) -> {target.name}")
 
     def _show_merged_preview(self) -> None:
@@ -2074,6 +2182,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self._show_warning(f"Merge failed: {exc}")
             return
+        self._merged_output = target
+        self._update_shift_button()
         # leave merge mode and preview the merged file
         self._exit_merge_mode()
         self._preview_path(target)
@@ -2156,6 +2266,11 @@ class MainWindow(QMainWindow):
         for index, job in enumerate(report.jobs):
             if job.status == "Done" and job.output:
                 self.file_list.set_details(index, output=str(job.output))
+        # cleaned outputs feed the "shift to merge" handoff icon
+        self._cleaned_outputs = [
+            Path(job.output) for job in report.jobs
+            if job.status == "Done" and job.output]
+        self._update_shift_button()
         if done_rows:
             self._download_mode = True
             self.clean_btn.setText("Download PDFs")
@@ -2239,9 +2354,16 @@ class MainWindow(QMainWindow):
         return super().nativeEvent(eventType, message)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt naming
-        if obj is self._splitter and event.type() == QEvent.Type.Resize:
+        # getattr guards: filters can fire while _build_ui is still
+        # constructing the widgets these attributes refer to
+        if obj is getattr(self, "_splitter", None) \
+                and event.type() == QEvent.Type.Resize:
             self._position_divider_button()
-        if obj is self.settings_menu and hasattr(self, "output_row"):
+        if obj is getattr(self, "merge_drop_zone", None) \
+                and event.type() == QEvent.Type.Resize:
+            self._sync_drop_margins()
+        if obj is getattr(self, "settings_menu", None) \
+                and hasattr(self, "output_row"):
             kind = event.type()
             if kind == QEvent.Type.MouseMove:
                 inside = self.output_row.geometry().contains(
