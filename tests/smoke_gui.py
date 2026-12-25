@@ -188,8 +188,20 @@ def main() -> int:
     # build the preview dialog directly to avoid a blocking modal loop
     from pdfcleaner.gui.main_window import _MergePreviewDialog
     dlg = _MergePreviewDialog(window.merge_grid.path_at(first_id), window)
-    assert dlg.findChild(QScrollArea) is not None, "preview popup scrolls"
-    assert dlg.findChildren(QLabel), "pages rendered in popup"
+    dlg.show()
+    app.processEvents()
+    scroll = dlg.findChild(QScrollArea)
+    assert scroll is not None, "preview popup scrolls"
+    labels = [l for l in dlg.findChildren(QLabel) if l.pixmap()]
+    assert labels, "pages rendered in popup"
+    win_geo = window.geometry()
+    assert abs(dlg.y() - win_geo.y() - int(win_geo.height() * 0.15)) <= 2, \
+        "preview popup has 15% top margin"
+    assert abs(win_geo.y() + win_geo.height() - dlg.y() - dlg.height()
+               - int(win_geo.height() * 0.15)) <= 2, "15% bottom margin"
+    assert all(l.pixmap().height() <= scroll.viewport().height()
+               and l.pixmap().width() <= scroll.viewport().width()
+               for l in labels), "whole page fits in preview viewport"
     dlg.close()
     assert window._merge_mode, "card preview does not leave merge view"
 
@@ -208,6 +220,9 @@ def main() -> int:
     assert window._merge_sort_mode == 0
     assert window.merge_grid.paths() == ordered, "third click restores default"
     assert window.sort_btn.isVisible(), "sort icon shown in merge mode"
+    assert (window.divider_btn.x() + window.divider_btn.width()
+            >= window._splitter.widget(0).width() - 20), \
+        "merge icons stay at the right margin"
 
     # watermark queue still intact after merge
     assert len(window._paths) == wm_count
@@ -230,6 +245,11 @@ def main() -> int:
     assert window.add_circle_btn.y() > window.shift_btn.y(), "below sidebar icons"
     assert (window.add_circle_btn.objectName()
             == window.divider_btn.objectName()), "same hover as sidebar collapse"
+    left_pane = window._splitter.widget(0).width()
+    assert (window.divider_btn.x() <= 20
+            and window.shift_btn.x() == window.divider_btn.x()
+            and window.add_circle_btn.x() == window.divider_btn.x()), \
+        "watermark icons aligned to the left margin"
     window._remove_rows(list(range(window.file_list.count())))
     app.processEvents()
     assert not window.add_circle_btn.isVisible(), "plus hidden when empty"

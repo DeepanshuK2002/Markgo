@@ -977,7 +977,26 @@ class FileList(QWidget):
         painter.setFont(_font(12, 500))
         painter.setPen(QColor(p["secondary"]))
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-        painter.drawText(QRect(0, 0, self.SNO_W - 6, self.HEADER_H), align, "S.No")
+        if self._selection_mode and self._selected:
+            # show how many rows are selected right beside "S.No"
+            sno_font = _font(11, 500)
+            painter.setFont(sno_font)
+            sno_w = QFontMetrics(sno_font).horizontalAdvance("S.No")
+            painter.drawText(QRect(0, 0, self.SNO_W - 6, self.HEADER_H),
+                             align, "S.No")
+            count_text = f"({len(self._selected)})"
+            count_font = _mono_font(10)
+            painter.setFont(count_font)
+            painter.setPen(QColor(p["green"]))
+            painter.drawText(
+                QRect(sno_w + 3, 0,
+                      max(self.SNO_W + 18 - (sno_w + 3) - 2, 20),
+                      self.HEADER_H), align, count_text)
+            painter.setFont(_font(12, 500))
+            painter.setPen(QColor(p["secondary"]))
+        else:
+            painter.drawText(QRect(0, 0, self.SNO_W - 6, self.HEADER_H),
+                             align, "S.No")
         painter.drawText(QRect(self.SNO_W + 18, 0,
                                max(pages_x - 12 - self.SNO_W - 18, 10),
                                self.HEADER_H), align, "File")
@@ -1002,27 +1021,29 @@ class FileList(QWidget):
                 painter.fillRect(
                     row, QColor(255, 255, 255, 8) if dark else QColor(0, 0, 0, 5))
 
-            painter.setFont(_mono_font(11))
-            painter.setPen(QColor(p["tertiary"]))
-            painter.drawText(
-                QRect(6, top, self.SNO_W - 10, self.ROW_H),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                str(index + 1))
+            if self._selection_mode and index in self._selected:
+                # dim green borderless circle around the serial number
+                # (replaces the tick icon; only while multi-selecting)
+                d = 22
+                badge = QRect(6, top + (self.ROW_H - d) // 2, d, d)
+                bg = QColor(p["green"])
+                bg.setAlphaF(0.20 if dark else 0.16)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(bg)
+                painter.drawEllipse(badge)
+                painter.setFont(_mono_font(11))
+                painter.setPen(QColor(p["green"]))
+                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter,
+                                 str(index + 1))
+            else:
+                painter.setFont(_mono_font(11))
+                painter.setPen(QColor(p["tertiary"]))
+                painter.drawText(
+                    QRect(6, top, self.SNO_W - 10, self.ROW_H),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    str(index + 1))
 
             gutter = self.SNO_W + 18
-            if self._selection_mode and index in self._selected:
-                pen = QPen(QColor(p["primary"]), 1.6)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                painter.setPen(pen)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                cy = top + self.ROW_H // 2
-                tick = QPainterPath()
-                tick.moveTo(self.SNO_W + 4, cy + 1)
-                tick.lineTo(self.SNO_W + 7.5, cy + 4.5)
-                tick.lineTo(self.SNO_W + 13, cy - 4)
-                painter.drawPath(tick)
-
             name_rect = QRect(gutter, top,
                               max(pages_x - 12 - gutter, 10), self.ROW_H)
             painter.setFont(_font(13, 500))
@@ -1110,12 +1131,14 @@ class FileList(QWidget):
         if shift:
             start, end = sorted((self._anchor, row))
             self._selected = set(range(start, end + 1))
+            self._selection_mode = True
         elif ctrl:
             if row in self._selected:
                 self._selected.discard(row)
             else:
                 self._selected.add(row)
             self._anchor = row
+            self._selection_mode = bool(self._selected)
         else:
             self._selected = {row}
             self._anchor = row

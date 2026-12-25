@@ -496,9 +496,11 @@ class _ResetDialog(_PopupCard):
 class _MergePreviewDialog(_PopupCard):
     """Scrollable in-app preview of a single PDF (merge mode).
 
-    Leaves a 20% margin above and below the popup and scales every page to
-    fit the popup width so nothing is clipped horizontally.
+    Leaves a 15% margin above and below the popup (at least 2%) and scales
+    each page to fit the full viewport so a whole page is visible at once.
     """
+
+    MARGIN = 0.15  # 20% - 5%; never below 2%
 
     def __init__(self, path: Path, parent=None):
         super().__init__(f"Preview: {path.name}", parent)
@@ -515,15 +517,17 @@ class _MergePreviewDialog(_PopupCard):
         col.setSpacing(12)
         scroll.setWidget(host)
         body.addWidget(scroll, 1)
-        # page width inside the scroll viewport (dialog margins + scrollbar)
-        page_w = max(200, w - 60)
+        # fit the whole page inside the scroll viewport (width AND height)
+        avail_w = max(200, w - 60)
+        avail_h = max(160, h - 78)
         try:
             import pymupdf
             doc = pymupdf.open(str(path))
             try:
                 for i in range(doc.page_count):
                     page = doc.load_page(i)
-                    zoom = page_w / max(page.rect.width, 1)
+                    zoom = min(avail_w / max(page.rect.width, 1),
+                               avail_h / max(page.rect.height, 1))
                     pix = page.get_pixmap(
                         matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
                     pm = QPixmap()
@@ -541,14 +545,16 @@ class _MergePreviewDialog(_PopupCard):
             col.addWidget(err)
         col.addStretch(1)
 
-    @staticmethod
-    def _geometry_for(parent) -> tuple[int, int, int, int]:
-        """60% of the window height -> 20% margin at top and bottom."""
+    @classmethod
+    def _geometry_for(cls, parent) -> tuple[int, int, int, int]:
+        """70% of the window height -> 15% top/bottom margin (>= 2%)."""
         if parent is not None:
             g = parent.geometry()
+            margin = max(0.02, cls.MARGIN)
             w = max(360, min(820, int(g.width() * 0.62)))
-            h = max(320, int(g.height() * 0.60))
-            return w, h, g.x() + (g.width() - w) // 2, g.y() + int(g.height() * 0.20)
+            h = max(260, min(int(g.height() * (1 - 2 * margin)),
+                             int(g.height() * 0.96)))
+            return w, h, g.x() + (g.width() - w) // 2, g.y() + int(g.height() * margin)
         return 720, 640, 0, 0
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
@@ -1749,7 +1755,7 @@ class MainWindow(QMainWindow):
         popup.exec()
 
     def _position_divider_button(self) -> None:
-        """Place the toggle in the left section, 5% in from its right edge."""
+        """Place the sidebar icons at the left edge (watermark) or right (merge)."""
         btn = getattr(self, "divider_btn", None)
         if btn is None:
             return
@@ -1758,7 +1764,9 @@ class MainWindow(QMainWindow):
         left = sizes[0] if (self.sidebar_action.isChecked() and len(sizes) == 2) \
             else self._splitter.width()
         margin = int(left * 0.01)
-        x = left - btn.width() - margin
+        # watermark page: left margin; merge page: right margin of left pane
+        x = margin if not getattr(self, "_merge_mode", False) \
+            else left - btn.width() - margin
         btn.move(geo.x() + max(0, x), geo.y() + 14)
         btn.raise_()
         px = geo.x() + max(0, x)
