@@ -1120,12 +1120,12 @@ class MainWindow(QMainWindow):
         self.sort_btn.hide()
         self.sort_btn.raise_()
 
-        # plus-circle: append more PDFs (both pages), shown once a file exists
+        # plus icon: append more PDFs (both pages), shown once a file exists
         # shares the sidebar collapse button's soft-glow hover (no border box)
         self.add_circle_btn = _GlowButton(content)
         self.add_circle_btn.setObjectName("dividerBtn")
         self.add_circle_btn.setFixedSize(30, 30)
-        self.add_circle_btn.setIcon(self._icon("plus-circle.svg"))
+        self.add_circle_btn.setIcon(self._icon("plus.svg"))
         self.add_circle_btn.setIconSize(QSize(18, 18))
         self.add_circle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_circle_btn.setToolTip("Add more PDFs")
@@ -1974,8 +1974,8 @@ class MainWindow(QMainWindow):
         selected = sorted(self.file_list.selected_indices())
         paths = [self._paths[i] for i in selected
                  if 0 <= i < len(self._paths)]
-        if not paths:
-            self._show_warning("Select at least one PDF first.")
+        if len(paths) < 2:
+            self._show_warning("Select at least two PDFs to merge.")
             return
         self._add_merge_paths(paths)
         self._enter_merge_mode()

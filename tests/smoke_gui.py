@@ -222,14 +222,15 @@ def main() -> int:
     assert window.clean_btn.text() == "Clean PDFs"
     assert window._splitter.sizes()[1] == right_wm, "sidebar width restored"
 
-    # plus-circle add-more button: visible only after at least one file
-    assert window.add_circle_btn.isVisible(), "plus-circle shown with files"
+    # plus add-more button: visible only after at least one file
+    assert window.add_circle_btn.isVisible(), "plus shown with files"
+    assert not window.add_circle_btn.icon().isNull(), "plus icon loaded"
     assert window.add_circle_btn.y() > window.shift_btn.y(), "below sidebar icons"
     assert (window.add_circle_btn.objectName()
             == window.divider_btn.objectName()), "same hover as sidebar collapse"
     window._remove_rows(list(range(window.file_list.count())))
     app.processEvents()
-    assert not window.add_circle_btn.isVisible(), "plus-circle hidden when empty"
+    assert not window.add_circle_btn.isVisible(), "plus hidden when empty"
 
     # header vertical 3-dot menu: Delete selected / Merge selected
     window.add_paths([Path(sample), other])
@@ -237,10 +238,23 @@ def main() -> int:
     assert hasattr(window.file_list, "_header_more_rect"), "header 3-dot button"
     assert not hasattr(window.file_list, "_header_delete_rect"), "no header delete icon"
     from pdfcleaner.gui.widgets import _HeaderMoreMenu, _RowMenu, _RowMenuItem
-    menu = _HeaderMoreMenu(True, window.file_list)
-    assert [i._text for i in menu.findChildren(_RowMenuItem)] == [
-        "Delete selected", "Merge selected"]
+    assert not hasattr(window.file_list, "_header_check_rect"), \
+        "no select-all checkbox in header"
+    menu = _HeaderMoreMenu(1, 2, window.file_list)
+    items = [i for i in menu.findChildren(_RowMenuItem)]
+    assert [i._text for i in items] == [
+        "Select all", "Delete selected", "Merge selected"]
+    assert items[0]._enabled and items[1]._enabled and not items[2]._enabled, \
+        "Merge selected needs more than one PDF"
     menu.close()
+    menu = _HeaderMoreMenu(2, 2, window.file_list)
+    items = [i for i in menu.findChildren(_RowMenuItem)]
+    assert all(i._enabled for i in items)
+    menu.close()
+    # Select all in the dropdown selects every row (same as the old checkbox)
+    window.file_list._toggle_select_all()
+    app.processEvents()
+    assert sorted(window.file_list.selected_indices()) == [0, 1]
     # both dropdowns stay inside the window frame
     frame = window.frameGeometry()
     for rect in (window.file_list._header_more_rect(),
@@ -262,11 +276,20 @@ def main() -> int:
         window.merge_grid.remove(item_id)
     app.processEvents()
     window.file_list.select(0)
+    ev = QMouseEvent(QMouseEvent.Type.MouseButtonPress,
+                     QPoint(10, window.file_list.HEADER_H
+                            + window.file_list.ROW_H + 10),
+                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.ControlModifier)
+    window.file_list.mousePressEvent(ev)
+    app.processEvents()
+    assert sorted(window.file_list.selected_indices()) == [0, 1]
     window._merge_selected_files()
     app.processEvents()
     assert window._merge_mode, "Merge selected navigates to merge page"
-    assert window.merge_grid.paths() == [Path(sample).resolve()], \
-        "only selected PDF sent to merge"
+    assert set(window.merge_grid.paths()) == {
+        Path(sample).resolve(), other.resolve()}, \
+        "only the two selected PDFs sent to merge"
     window._exit_merge_mode()
     app.processEvents()
 

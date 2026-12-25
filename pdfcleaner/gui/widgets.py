@@ -508,14 +508,15 @@ class _RowMenu(QWidget):
 
 
 class _HeaderMoreMenu(QWidget):
-    """Header vertical-3-dot dropdown: Delete selected / Merge selected."""
+    """Header 3-dot dropdown: Select all / Delete selected / Merge selected."""
 
+    selectAllRequested = Signal()
     deleteSelectedRequested = Signal()
     mergeSelectedRequested = Signal()
 
     WIDTH = 180
 
-    def __init__(self, has_selection: bool = False, parent=None):
+    def __init__(self, selected_count: int = 0, row_count: int = 0, parent=None):
         super().__init__(
             parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint)
@@ -526,12 +527,17 @@ class _HeaderMoreMenu(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(0)
         p = theme.current_palette()
-        for text, color, signal in (
-            ("Delete selected", p["red"], self.deleteSelectedRequested),
-            ("Merge selected", p["primary"], self.mergeSelectedRequested),
+        # merging needs more than one PDF; deleting works with one or more
+        for text, color, signal, enabled in (
+            ("Select all", p["primary"], self.selectAllRequested,
+             row_count > 0),
+            ("Delete selected", p["red"], self.deleteSelectedRequested,
+             selected_count >= 1),
+            ("Merge selected", p["primary"], self.mergeSelectedRequested,
+             selected_count > 1),
         ):
             item = _RowMenuItem(text, color)
-            item.set_enabled(has_selection)
+            item.set_enabled(enabled)
             item.triggered.connect(signal)
             item.triggered.connect(self.close)
             layout.addWidget(item)
@@ -823,12 +829,8 @@ class FileList(QWidget):
         return int(row) if row < len(self._items) else -1
 
     # ------------------------------------------------------- action column
-    def _header_check_rect(self) -> QRect:
-        return QRect(self.width() - self.ACTION_W + 2,
-                     (self.HEADER_H - 24) // 2, 24, 24)
-
     def _header_more_rect(self) -> QRect:
-        return QRect(self.width() - self.ACTION_W + 26,
+        return QRect(self.width() - self.ACTION_W + 14,
                      (self.HEADER_H - 24) // 2, 24, 24)
 
     def _dots_rect(self, top: int) -> QRect:
@@ -838,41 +840,19 @@ class FileList(QWidget):
     def _all_selected(self) -> bool:
         return bool(self._items) and len(self._selected) == len(self._items)
 
-    @staticmethod
-    def _draw_checkbox(painter: QPainter, hit: QRect, checked: bool) -> None:
-        p = theme.current_palette()
-        box = QRect(hit.x() + 5, hit.y() + 5, 14, 14)
-        painter.setPen(QPen(QColor(p["key"] if checked else p["tertiary"]), 1))
-        painter.setBrush(QColor(p["key"]) if checked else Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(box, 3, 3)
-        if not checked:
-            return
-        pen = QPen(QColor("#FFFFFF"), 1.6)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        tick = QPainterPath()
-        tick.moveTo(box.x() + 3.5, box.y() + 7.2)
-        tick.lineTo(box.x() + 6.0, box.y() + 9.7)
-        tick.lineTo(box.x() + 10.5, box.y() + 4.6)
-        painter.drawPath(tick)
-
     def _paint_header_actions(self, painter: QPainter) -> None:
-        p = theme.current_palette()
-        if self._selection_mode:
-            self._draw_checkbox(painter, self._header_check_rect(),
-                                self._all_selected())
         if not self._header_more:
             return
-        # vertical 3-dot "more" dropdown in the header (no delete icon)
+        p = theme.current_palette()
+        # horizontal 3-dot "more" dropdown in the header
         hit = self._header_more_rect()
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(p["primary"] if self._hover_more
                                 else p["secondary"]))
         cx = hit.center().x()
         cy = hit.center().y()
-        for dy in (-5, 0, 5):
-            painter.drawEllipse(QPoint(cx, cy + dy), 1.4, 1.4)
+        for dx in (-5, 0, 5):
+            painter.drawEllipse(QPoint(cx + dx, cy), 1.4, 1.4)
 
     def _popup_inside_frame(self, menu: QWidget, pos: QPoint) -> None:
         """Show ``menu`` fully inside the app frame (windowed or maximized)."""
@@ -898,7 +878,8 @@ class FileList(QWidget):
         menu.show()
 
     def _show_header_more_menu(self, pos: QPoint) -> None:
-        menu = _HeaderMoreMenu(bool(self._selected), self)
+        menu = _HeaderMoreMenu(len(self._selected), len(self._items), self)
+        menu.selectAllRequested.connect(self._toggle_select_all)
         menu.deleteSelectedRequested.connect(self.deleteSelectedRequested)
         menu.mergeSelectedRequested.connect(self.mergeSelectedRequested)
         self._popup_inside_frame(menu, pos)
@@ -1102,9 +1083,6 @@ class FileList(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         pos = event.position().toPoint()
-        if self._selection_mode and self._header_check_rect().contains(pos):
-            self._toggle_select_all()
-            return
         if self._header_more and self._header_more_rect().contains(pos):
             self._show_header_more_menu(pos)
             return
