@@ -14,8 +14,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractButton, QFrame, QGraphicsOpacityEffect, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollBar,
-    QSizePolicy, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy,
+    QVBoxLayout, QWidget,
 )
 
 from . import theme
@@ -599,11 +599,9 @@ class _HeaderMoreMenu(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(0)
         p = theme.current_palette()
-        all_selected = row_count > 0 and selected_count >= row_count
-        select_text = "Unselect all" if all_selected else "Select all"
         # merging needs more than one PDF; deleting works with one or more
         for text, color, signal, enabled in (
-            (select_text, p["primary"], self.selectAllRequested,
+            ("Select all", p["primary"], self.selectAllRequested,
              row_count > 0),
             ("Delete selected", p["red"], self.deleteSelectedRequested,
              selected_count >= 1),
@@ -803,48 +801,10 @@ class FileList(QWidget):
         self._hover_more = False
         self._header_more = header_more
         self._selection_mode = False
-        self._active_row = -1
-        self._active_alpha = 0.0
-        self._active_anim = None
-        # The column header stays pinned while only the rows scroll.
-        self._vbar = QScrollBar(Qt.Orientation.Vertical, self)
-        self._vbar.setObjectName("tableRowsScroll")
-        self._vbar.valueChanged.connect(lambda _: self.update())
-        self._vbar.setVisible(False)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setMinimumHeight(self.HEADER_H + self.ROW_H)
-
-    # ------------------------------------------------------------ scrolling
-    def _update_scrollbar(self) -> None:
-        """Show a scrollbar only when the rows exceed the available height."""
-        view_h = max(self.height() - self.HEADER_H, 0)
-        content_h = len(self._items) * self.ROW_H
-        maximum = max(0, content_h - view_h)
-        self._vbar.blockSignals(True)
-        self._vbar.setRange(0, maximum)
-        self._vbar.setSingleStep(self.ROW_H)
-        self._vbar.setPageStep(max(view_h, self.ROW_H))
-        self._vbar.setValue(min(self._vbar.value(), maximum))
-        self._vbar.blockSignals(False)
-        self._vbar.setVisible(maximum > 0)
-        self._vbar.setGeometry(self.width() - 10, self.HEADER_H, 10, view_h)
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        super().resizeEvent(event)
-        self._update_scrollbar()
-
-    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        if self._vbar.maximum() > 0:
-            delta = event.angleDelta().y()
-            step = int(round(delta / 120 * self.ROW_H))
-            if step == 0 and delta:
-                step = 1 if delta > 0 else -1
-            self._vbar.setValue(self._vbar.value() - step)
-            event.accept()
-            return
-        super().wheelEvent(event)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.setMinimumHeight(self.HEADER_H + self.MIN_ROWS * self.ROW_H)
 
     # ------------------------------------------------------------ api
     def count(self) -> int:
@@ -859,7 +819,6 @@ class FileList(QWidget):
             "watermarks": "-", "status": "Queued",
         })
         self.updateGeometry()
-        self._update_scrollbar()
         self.update()
         return len(self._items) - 1
 
@@ -886,10 +845,7 @@ class FileList(QWidget):
         self._anchor = min(self._anchor, max(0, len(self._items) - 1))
         if not self._items:
             self._selection_mode = False
-        if self._active_row >= len(self._items):
-            self._active_row = -1
         self.updateGeometry()
-        self._update_scrollbar()
         self.update()
         self.selectionChanged.emit()
 
@@ -898,12 +854,7 @@ class FileList(QWidget):
         self._selected.clear()
         self._anchor = 0
         self._selection_mode = False
-        if self._active_anim is not None:
-            self._active_anim.stop()
-        self._active_row = -1
-        self._active_alpha = 0.0
         self.updateGeometry()
-        self._update_scrollbar()
         self.update()
         self.selectionChanged.emit()
 
@@ -930,50 +881,13 @@ class FileList(QWidget):
         self.update()
         self.selectionChanged.emit()
 
-    def set_active_row(self, index: int) -> None:
-        """Illuminate the filename of the PDF currently visible in the preview."""
-        if not 0 <= index < len(self._items):
-            index = -1
-        if index == self._active_row:
-            return
-        self._active_row = index
-        if self._active_anim is not None:
-            self._active_anim.stop()
-        if index < 0:
-            self._active_alpha = 0.0
-            self.update()
-            return
-
-        self._active_alpha = 0.0
-        anim = QVariantAnimation(self)
-        anim.setDuration(180)
-        anim.setEasingCurve(theme.MOTION["easing"])
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-
-        def _tick(value) -> None:
-            self._active_alpha = float(value)
-            self.update()
-
-        def _done() -> None:
-            self._active_alpha = 1.0
-            self.update()
-
-        anim.valueChanged.connect(_tick)
-        anim.finished.connect(_done)
-        self._active_anim = anim
-        anim.start()
-
-    def active_row(self) -> int:
-        return self._active_row
-
     # ------------------------------------------------------------ geometry
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
         rows = max(self.MIN_ROWS, len(self._items))
         return QSize(260, self.HEADER_H + rows * self.ROW_H)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
-        return QSize(200, self.HEADER_H + self.ROW_H)
+        return QSize(200, self.HEADER_H + self.MIN_ROWS * self.ROW_H)
 
     # ------------------------------------------------------------ painting
     def _columns(self) -> tuple[int, int]:
@@ -985,9 +899,9 @@ class FileList(QWidget):
         return pages_x, status_x
 
     def _row_at(self, y: int) -> int:
-        if y < self.HEADER_H:
+        rel = y - self.HEADER_H
+        if rel < 0:
             return -1
-        rel = y - self.HEADER_H + self._vbar.value()
         row = rel // self.ROW_H
         return int(row) if row < len(self._items) else -1
 
@@ -1152,13 +1066,6 @@ class FileList(QWidget):
         painter.setPen(QPen(QColor(p["separator"]), 1))
         painter.drawLine(0, self.HEADER_H - 1, width, self.HEADER_H - 1)
 
-        # only the rows scroll; the column header stays pinned above them
-        painter.save()
-        rows_h = max(0, self.height() - self.HEADER_H)
-        rows_w = width - (10 if self._vbar.isVisible() else 0)
-        painter.setClipRect(QRect(0, self.HEADER_H, rows_w, rows_h))
-        painter.translate(0, -self._vbar.value())
-
         # striped, interactive rows
         for index, item in enumerate(self._items):
             top = self.HEADER_H + index * self.ROW_H
@@ -1197,36 +1104,11 @@ class FileList(QWidget):
             gutter = self.SNO_W + 18
             name_rect = QRect(gutter, top,
                               max(pages_x - 12 - gutter, 10), self.ROW_H)
-            active = index == self._active_row and self._active_alpha > 0
-            name_font = _font(13, 600 if active else 500)
-            metrics = QFontMetrics(name_font)
-            shown = _elide(metrics, item["name"], name_rect.width())
-            if active:
-                # soft accent glow around the active filename only
-                accent = QColor(p["key"])
-                glow = QColor(accent)
-                glow.setAlphaF(0.18 * self._active_alpha)
-                pill_w = min(metrics.horizontalAdvance(shown) + 20,
-                             name_rect.width())
-                pill_h = 26
-                pill = QRect(name_rect.x() - 8,
-                             top + (self.ROW_H - pill_h) // 2, pill_w, pill_h)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(glow)
-                painter.drawRoundedRect(pill, pill_h / 2, pill_h / 2)
-                bar = QColor(accent)
-                bar.setAlphaF(0.75 * self._active_alpha)
-                painter.setBrush(bar)
-                painter.drawRoundedRect(
-                    QRect(pill.left(), pill.top() + 5, 2, pill_h - 10), 1, 1)
-                painter.setPen(QColor(accent).lighter(120)
-                               if theme.is_dark() else accent)
-            else:
-                painter.setPen(QColor(p["primary"]))
-            painter.setFont(name_font)
+            painter.setFont(_font(13, 500))
+            painter.setPen(QColor(p["primary"]))
             painter.drawText(
                 name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                shown)
+                _elide(QFontMetrics(painter.font()), item["name"], name_rect.width()))
 
             pages_rect = QRect(pages_x + 8, top, pages_w - 16, self.ROW_H)
             painter.setFont(_mono_font(12))
@@ -1252,7 +1134,6 @@ class FileList(QWidget):
             painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter,
                              _elide(metrics, pill_text, pill_w - 8))
             self._paint_row_actions(painter, index, top)
-        painter.restore()
         painter.end()
 
     # ------------------------------------------------------------ input
@@ -1287,7 +1168,7 @@ class FileList(QWidget):
         row = self._row_at(pos.y())
         if row < 0:
             return
-        top = self.HEADER_H + row * self.ROW_H - self._vbar.value()
+        top = self.HEADER_H + row * self.ROW_H
         if self._dots_rect(top).contains(pos):
             self._show_row_menu(row, pos)
             return
@@ -1346,32 +1227,17 @@ def _elide(metrics, text: str, width: int) -> str:
 # --------------------------------------------------------------------------
 
 class CompareSlider(QWidget):
-    """Continuous before/after page scroll with zoom and multi-PDF sections.
+    """Continuous before/after page scroll with zoom.
 
-    Every page is stacked vertically like a scrolling viewer.  Multiple PDFs
-    are laid out sequentially in table order with a filename above each
-    document and a horizontal divider between them.  A scroll observer keeps
-    the active document in sync with the sidebar highlight.  The wheel
+    Every page is stacked vertically like a scrolling viewer.  The wheel
     scrolls, Ctrl+wheel (or a trackpad pinch) zooms, and the divider can be
     dragged to reveal the cleaned document on the right of it.
     """
-
-    activeDocChanged = Signal(int)
-    TITLE_H = 32
-    TITLE_GAP = 10
-    DIVIDER_TOP_GAP = 16
-    DIVIDER_BOTTOM_GAP = 22
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._before: list[QPixmap] = []
         self._after: list[QPixmap] = []
-        self._documents: list[dict] = []
-        self._layout_docs: list[dict] = []
-        self._rects: list[tuple[QRect, int]] = []
-        self._captions: dict[int, tuple[int, int]] = {}
-        self._content_h = 0
-        self._active_index = -1
         self._pos = 0.5
         self._dragging = False
         self._bar_dragging = False
@@ -1398,38 +1264,21 @@ class CompareSlider(QWidget):
         self._zoom_badge.setFixedWidth(54)
 
     # ------------------------------------------------------------ public
-    def set_documents(self, documents: list[dict],
-                      preserve_scroll: bool = False) -> None:
-        """Display PDFs sequentially with a title above each document."""
-        self._documents = list(documents)
-        self._before = []
-        self._after = []
-        for doc in self._documents:
-            b = [p for p in (doc.get("before") or [])
-                 if p is not None and not p.isNull()]
-            a = [p for p in (doc.get("after") or [])
-                 if p is not None and not p.isNull()]
-            doc["before"] = b
-            doc["after"] = a
-            self._before.extend(b)
-            self._after.extend(a)
-        if not preserve_scroll:
-            self._scroll = 0.0
-        self._pan_x = 0.0
-        self._rebuild_layout()
-        self._update_overlays()
-        self._update_active_doc()
-        self.update()
-
     def set_pages(self, before: Optional[list], after: Optional[list]) -> None:
-        self.set_documents([{"title": "", "before": before, "after": after}])
+        self._before = [p for p in (before or []) if p is not None and not p.isNull()]
+        self._after = [p for p in (after or []) if p is not None and not p.isNull()]
+        self._scroll = 0.0
+        self._pan_x = 0.0
+        self._update_overlays()
+        self.update()
 
     def set_placeholder(self, text: str) -> None:
         self._placeholder = text
-        self.set_documents([])
-
-    def active_document_index(self) -> int:
-        return self._active_index
+        self._before = []
+        self._after = []
+        self._scroll = 0.0
+        self._update_overlays()
+        self.update()
 
     def set_mode(self, mode: str) -> None:
         if mode in ("compare", "before", "after"):
@@ -1447,9 +1296,8 @@ class CompareSlider(QWidget):
 
     def set_zoom(self, factor: float) -> None:
         self._zoom = min(4.0, max(0.4, factor))
-        self._rebuild_layout()
+        self._scroll = min(self._scroll, self._max_scroll())
         self._update_overlays()
-        self._update_active_doc()
         self.update()
 
     def zoom(self) -> float:
@@ -1459,99 +1307,35 @@ class CompareSlider(QWidget):
     def _view_width(self) -> int:
         return max(self.width() - 2 * self._pad - self._bar_w - 8, 40)
 
-    def _rebuild_layout(self) -> None:
-        """Lay out every document's title, pages and divider (cached)."""
-        avail = self._view_width()
-        total_w = self.width() - self._bar_w - 4
-        rects: list[tuple[QRect, int]] = []
-        captions: dict[int, tuple[int, int]] = {}
-        layout_docs: list[dict] = []
-        y = 0
-        docs = self._documents
-        for doc_i, doc in enumerate(docs):
-            pages = doc.get("before") or []
-            title_top = y
-            if pages:
-                first = pages[0]
-                scale = avail / max(first.width(), 1) * self._zoom
-                width = max(1, int(first.width() * scale))
-                base = (total_w - width) // 2
-                first_x = (max(total_w - width, min(0, base + self._pan_x))
-                           if width > total_w else base)
-            else:
-                first_x = self._pad
-            title_rect = QRect(first_x, title_top,
-                              max(min(total_w - first_x, 320), 120), self.TITLE_H)
-            y += self.TITLE_H + self.TITLE_GAP
-            doc_first = len(rects)
-            for page_i, pix in enumerate(pages):
-                scale = avail / max(pix.width(), 1) * self._zoom
-                width = max(1, int(pix.width() * scale))
-                height = max(1, int(pix.height() * scale))
-                base = (total_w - width) // 2
-                x = (max(total_w - width, min(0, base + self._pan_x))
-                     if width > total_w else base)
-                rect = QRect(x, y, width, height)
-                global_index = len(rects)
-                rects.append((rect, global_index))
-                captions[global_index] = (page_i + 1, len(pages))
-                y += height + self._gap
-            last_rect = rects[-1][0] if len(rects) > doc_first else QRect(
-                first_x, title_rect.bottom(), 0, 0)
-            doc_bottom = last_rect.bottom()
-            divider_y = None
-            if doc_i < len(docs) - 1:
-                divider_y = doc_bottom + self.DIVIDER_TOP_GAP
-                y = divider_y + self.DIVIDER_BOTTOM_GAP
-            else:
-                y = doc_bottom
-            layout_docs.append({
-                "title": str(doc.get("title") or ""),
-                "title_rect": title_rect,
-                "top": title_top,
-                "bottom": doc_bottom,
-                "divider_y": divider_y,
-                "rects": rects[doc_first:],
-                "ready": bool(doc.get("ready", True)),
-                "error": str(doc.get("error") or ""),
-            })
-        self._layout_docs = layout_docs
-        self._rects = rects
-        self._captions = captions
-        self._content_h = max(0, y)
-        self._scroll = min(self._scroll, self._max_scroll())
-
     def _page_rects(self) -> list:
         """Scaled rect of every page, in content coordinates."""
-        return self._rects
+        rects = []
+        if not self._before:
+            return rects
+        avail = self._view_width()
+        total_w = self.width() - self._bar_w - 4
+        y = 0
+        for index, pix in enumerate(self._before):
+            if pix.isNull():
+                continue
+            scale = avail / max(pix.width(), 1) * self._zoom
+            width = max(1, int(pix.width() * scale))
+            height = max(1, int(pix.height() * scale))
+            base = (total_w - width) // 2
+            if width > total_w:
+                x = max(total_w - width, min(0, base + self._pan_x))
+            else:
+                x = base
+            rects.append((QRect(x, y, width, height), index))
+            y += height + self._gap
+        return rects
 
     def _content_height(self) -> int:
-        return self._content_h
-
-    # ------------------------------------------------------- scroll observer
-    def _active_doc(self) -> int:
-        """Document with the largest visible intersection (IntersectionObserver)."""
-        if not self._layout_docs:
-            return -1
-        view_top = self._scroll - self._pad
-        view_bottom = view_top + self.height()
-        best_i, best_overlap = 0, -1
-        for i, doc in enumerate(self._layout_docs):
-            overlap = min(doc["bottom"], view_bottom) - max(doc["top"], view_top)
-            if overlap > best_overlap:
-                best_i, best_overlap = i, overlap
-        return best_i
-
-    def _update_active_doc(self) -> None:
-        index = self._active_doc()
-        if index != self._active_index:
-            self._active_index = index
-            self.activeDocChanged.emit(index)
-
-    def _set_scroll(self, value: float) -> None:
-        self._scroll = min(max(value, 0.0), self._max_scroll())
-        self._update_active_doc()
-        self.update()
+        rects = self._page_rects()
+        if not rects:
+            return 0
+        last = rects[-1][0]
+        return last.y() + last.height()
 
     def _max_scroll(self) -> float:
         return float(max(0, self._content_height() + 2 * self._pad - self.height()))
@@ -1577,8 +1361,7 @@ class CompareSlider(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt naming
         super().resizeEvent(event)
-        self._rebuild_layout()
-        self._update_active_doc()
+        self._scroll = min(self._scroll, self._max_scroll())
         margin = 12
         self._zoom_badge.move(margin,
                               self.height() - self._zoom_badge.height() - margin)
@@ -1610,33 +1393,6 @@ class CompareSlider(QWidget):
         painter.translate(0, self._pad - int(self._scroll))
         top = int(self._scroll) - self._pad
         bottom = top + self.height()
-
-        # Document titles sit outside the page, left-aligned with its edge;
-        # a subtle horizontal divider separates consecutive documents.
-        p = theme.current_palette()
-        for doc in self._layout_docs:
-            tr = doc["title_rect"]
-            if doc["title"] and tr.bottom() >= top and tr.top() <= bottom:
-                painter.setFont(_font(14, 600))
-                painter.setPen(QColor(p["primary"]))
-                painter.drawText(
-                    tr, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    _elide(QFontMetrics(painter.font()), doc["title"], tr.width()))
-            if not doc["ready"] and not doc["rects"] and tr.bottom() <= bottom:
-                painter.setFont(_font(12, 500))
-                painter.setPen(QColor(p["red"] if doc["error"] else p["tertiary"]))
-                painter.drawText(
-                    QRect(tr.left(), tr.bottom() + 2, tr.width(), 40),
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                    doc["error"] or "Loading…")
-            dy = doc["divider_y"]
-            if dy is not None and top <= dy <= bottom:
-                line = QColor(p["border"])
-                line.setAlphaF(0.95)
-                painter.setPen(QPen(line, 1))
-                painter.drawLine(self._pad, dy,
-                                 self.width() - self._pad - self._bar_w - 4, dy)
-
         for rect, index in rects:
             if rect.bottom() < top or rect.top() > bottom:
                 continue
@@ -1706,11 +1462,10 @@ class CompareSlider(QWidget):
                 continue
             caption = QRect(rect.x(), rect.y() + rect.height() + 2,
                             rect.width(), self._gap - 6)
-            page_no, page_total = self._captions.get(index, (index + 1, total))
             painter.drawText(
                 caption,
                 Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                f"Page {page_no} of {page_total}")
+                f"Page {index + 1} of {total}")
         painter.restore()
 
         if show_before and show_after:
@@ -1799,7 +1554,8 @@ class CompareSlider(QWidget):
         delta = event.pixelDelta().y()
         if not delta:
             delta = event.angleDelta().y()
-        self._set_scroll(self._scroll - delta)
+        self._scroll = min(max(self._scroll - delta, 0.0), self._max_scroll())
+        self.update()
 
     def event(self, ev) -> bool:  # noqa: N802 - Qt naming
         if (ev.type() == QEvent.Type.NativeGesture
@@ -1823,8 +1579,8 @@ class CompareSlider(QWidget):
             return
         offset = min(max(y - self._bar_grab - track.y(), 0),
                      track.height() - thumb.height())
-        self._set_scroll(
-            offset / (track.height() - thumb.height()) * self._max_scroll())
+        self._scroll = offset / (track.height() - thumb.height()) * self._max_scroll()
+        self.update()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
@@ -1853,8 +1609,9 @@ class CompareSlider(QWidget):
             delta = event.position() - self._pan_origin
             self._pan_origin = event.position()
             self._pan_x += delta.x()
-            self._rebuild_layout()
-            self._set_scroll(self._scroll - delta.y())
+            self._scroll = min(max(self._scroll - delta.y(), 0.0),
+                               self._max_scroll())
+            self.update()
             return
         x, y = int(event.position().x()), int(event.position().y())
         if self._dragging:
@@ -1888,7 +1645,8 @@ class CompareSlider(QWidget):
                 delta = -self._max_scroll()
             else:
                 delta = self._max_scroll()
-            self._set_scroll(self._scroll + delta)
+            self._scroll = min(max(self._scroll + delta, 0.0), self._max_scroll())
+            self.update()
         elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             step = -0.03 if key == Qt.Key.Key_Left else 0.03
             self._pos = min(1.0, max(0.0, self._pos + step))
@@ -1904,15 +1662,12 @@ class CompareSlider(QWidget):
 class PreviewPanel(QWidget):
     """Continuous page preview with a before/after comparison slider."""
 
-    activeDocChanged = Signal(int)
-
     def __init__(self, parent=None):
         super().__init__(parent)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self.compare = CompareSlider()
-        self.compare.activeDocChanged.connect(self.activeDocChanged)
         outer.addWidget(self.compare, 1)
         self.clear("Select a PDF to preview it.")
 
@@ -1924,10 +1679,6 @@ class PreviewPanel(QWidget):
 
     def set_images(self, before: Optional[list], after: Optional[list]) -> None:
         self.compare.set_pages(before, after)
-
-    def set_documents(self, documents: list[dict],
-                      preserve_scroll: bool = False) -> None:
-        self.compare.set_documents(documents, preserve_scroll)
 
 
 # --------------------------------------------------------------------------

@@ -247,10 +247,6 @@ def stylesheet(dark: bool = False) -> str:
         color: {p['secondary']};
         font-size: {TYPE['callout']}px;
     }}
-    QLabel#docName[status="true"] {{
-        color: {p['primary']};
-        font-weight: 500;
-    }}
     QFrame#vsep {{
         background: {p['border']};
         border: none;
