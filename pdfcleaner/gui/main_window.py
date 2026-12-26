@@ -78,6 +78,22 @@ def _system_prefers_dark() -> bool:
     return True
 
 
+def _render_preview_bundle(path: Path, options: CleanOptions) -> tuple:
+    """Analyse one PDF and render its before/after page PNG bytes."""
+    analysis = analyze_pdf(path)
+    before = [_png_bytes(image)
+              for image in render_pages(path, dpi=144, max_width=1200)]
+    after = None
+    if analysis.ok:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "preview.pdf"
+            result = clean_pdf(path, out, options, verify=False)
+            if result.ok:
+                after = [_png_bytes(image)
+                         for image in render_pages(out, dpi=144, max_width=1200)]
+    return analysis, before, after
+
+
 class PreviewWorker(QThread):
     """Analyse one file and render its pages for the before/after preview."""
 
@@ -92,20 +108,34 @@ class PreviewWorker(QThread):
 
     def run(self) -> None:  # noqa: D401 - Qt entry point
         try:
-            analysis = analyze_pdf(self.path)
-            before = [_png_bytes(image)
-                      for image in render_pages(self.path, dpi=144, max_width=1200)]
-            after = None
-            if analysis.ok:
-                with tempfile.TemporaryDirectory() as tmp:
-                    out = Path(tmp) / "preview.pdf"
-                    result = clean_pdf(self.path, out, self.options, verify=False)
-                    if result.ok:
-                        after = [_png_bytes(image)
-                                 for image in render_pages(out, dpi=144, max_width=1200)]
+            analysis, before, after = _render_preview_bundle(self.path, self.options)
             self.ready.emit(self.token, "", analysis, before, after)
         except Exception as exc:  # pragma: no cover - defensive
             self.ready.emit(self.token, str(exc), None, None, None)
+
+
+class MultiPreviewWorker(QThread):
+    """Render selected PDFs in table order, emitting each as soon as ready."""
+
+    docReady = Signal(int, int, str, object, object, object)
+
+    def __init__(self, token: int, paths: list[Path], options: CleanOptions,
+                 skip_indices: set[int], parent=None):
+        super().__init__(parent)
+        self.token = token
+        self.paths = list(paths)
+        self.options = options
+        self.skip_indices = set(skip_indices)
+
+    def run(self) -> None:  # noqa: D401 - Qt entry point
+        for index, path in enumerate(self.paths):
+            if index in self.skip_indices:
+                continue
+            try:
+                analysis, before, after = _render_preview_bundle(path, self.options)
+                self.docReady.emit(self.token, index, "", analysis, before, after)
+            except Exception as exc:  # pragma: no cover - defensive
+                self.docReady.emit(self.token, index, str(exc), None, None, None)
 
 
 class UpdateWorker(QThread):
@@ -907,6 +937,7 @@ class MainWindow(QMainWindow):
         self._maxed = False
         self._restore_geo = None
         self._doc_title = ""
+        self._status_text = ""
         self._sidebar_sizes: list[int] = []
         self._download_mode = False
         self._page_number_position = self._settings.value(
@@ -930,7 +961,12 @@ class MainWindow(QMainWindow):
             Path(saved_output) if saved_output else self._default_output_dir())
         self._user_picked_output = bool(saved_output)
         self._preview_token = 0
-        self._preview_worker: Optional[PreviewWorker] = None
+        self._preview_worker: Optional[QThread] = None
+        self._preview_docs: list[dict] = []
+        self._preview_paths_list: list[Path] = []
+        self._preview_selected_rows: list[int] = []
+        self._preview_token_keys: dict[int, object] = {}
+        self._preview_cache: dict[tuple, tuple] = {}
         self._batch_worker: Optional[BatchWorker] = None
         self._update_worker: Optional[UpdateWorker] = None
         self._latest_update: Optional[tuple[str, str, str]] = None
@@ -967,6 +1003,7 @@ class MainWindow(QMainWindow):
         self._splitter.setChildrenCollapsible(False)
 
         self.preview = PreviewPanel()
+        self.preview.activeDocChanged.connect(self._preview_active_doc_changed)
         self._splitter.addWidget(self.preview)
 
         side = QWidget()
@@ -1064,9 +1101,9 @@ class MainWindow(QMainWindow):
         self.warning_label.setObjectName("sideWarning")
         self.warning_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.warning_label.setWordWrap(True)
+        # status messages live in the top bar in place of the file name,
+        # so this sidebar label stays available only as status storage
         self.warning_label.setVisible(False)
-        side_layout.addWidget(self.warning_label)
-        side_layout.addStretch(1)
 
         self._warning_timer = QTimer(self)
         self._warning_timer.setSingleShot(True)
@@ -1664,15 +1701,21 @@ class MainWindow(QMainWindow):
 
     def _update_doc_label(self) -> None:
         sep = getattr(self, "_title_sep", None)
+        text = self._status_text or self._doc_title
         if sep is not None:
-            sep.setVisible(bool(self._doc_title))
-        if not self._doc_title:
+            sep.setVisible(bool(text))
+        status = bool(self._status_text)
+        if bool(self.doc_label.property("status")) != status:
+            self.doc_label.setProperty("status", status)
+            self.doc_label.style().unpolish(self.doc_label)
+            self.doc_label.style().polish(self.doc_label)
+        if not text:
             self.doc_label.setText("")
             return
         width = max(self.doc_label.width() - 8, 40)
         metrics = QFontMetrics(self.doc_label.font())
         self.doc_label.setText(
-            metrics.elidedText(self._doc_title, Qt.TextElideMode.ElideMiddle, width))
+            metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, width))
 
     def _show_settings_menu(self) -> None:
         """Open the settings menu clamped to the available screen area."""
@@ -1998,12 +2041,8 @@ class MainWindow(QMainWindow):
     def _update_table_visibility(self) -> None:
         """The queue table only exists on screen once there is a file."""
         if self.file_list.count() > 0:
-            # the table has no layout, so give the scroll area an
-            # explicit minimum height matching the row count; without
-            # it a long queue gets clamped to the viewport (no scroll)
-            hint = self.file_list.sizeHint()
-            self.file_list.setMinimumSize(QSize(0, max(0, hint.height())))
-            # recompute the scroll extent for the new row count
+            # file_list fills the full sidebar height and scrolls only its
+            # rows beneath the pinned header; no outer scrollbar needed
             self.table_scroll.setWidgetResizable(True)
         self.table_scroll.setVisible(self.file_list.count() > 0)
         self._update_add_circle_button()
@@ -2132,6 +2171,9 @@ class MainWindow(QMainWindow):
         self._update_table_visibility()
         if not self._paths:
             self._preview_token += 1
+            self._preview_docs = []
+            self._preview_paths_list = []
+            self.file_list.set_active_row(-1)
             self.preview.clear("Add a PDF to preview it.")
             self._set_doc_title("")
         elif self.file_list.current_index() < 0:
@@ -2220,57 +2262,22 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ warnings
     def _show_warning(self, text: str) -> None:
+        """Show a transient status in the top bar in place of the file name."""
         label = self.warning_label
         label.setText(text)
-        label.setVisible(True)
-        if self._warning_anim is not None:
-            self._warning_anim.stop()
-        effect = QGraphicsOpacityEffect(label)
-        effect.setOpacity(0.0)
-        label.setGraphicsEffect(effect)
-        anim = QVariantAnimation(self)
-        anim.setDuration(theme.MOTION["duration"])
-        anim.setEasingCurve(theme.MOTION["easing"])
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.valueChanged.connect(
-            lambda value: effect.setOpacity(float(value)))
-
-        def _crisp() -> None:
-            # Drop the effect once static - compositing text through an
-            # opacity effect leaves it slightly blurred.
-            if label.graphicsEffect() is effect:
-                label.setGraphicsEffect(None)
-
-        anim.finished.connect(_crisp)
-        self._warning_anim = anim
-        anim.start()
-        self._warning_timer.start(7000)
+        label.setVisible(False)
+        self._status_text = text
+        self._update_doc_label()
+        self._warning_timer.start(2500)
 
     def _hide_warning(self) -> None:
         self._warning_timer.stop()
         label = getattr(self, "warning_label", None)
-        if label is None or not label.isVisible():
-            return
-        if self._warning_anim is not None:
-            self._warning_anim.stop()
-        effect = QGraphicsOpacityEffect(label)
-        effect.setOpacity(1.0)
-        label.setGraphicsEffect(effect)
-        anim = QVariantAnimation(self)
-        anim.setDuration(theme.MOTION["duration_fast"])
-        anim.setStartValue(1.0)
-        anim.setEndValue(0.0)
-        anim.valueChanged.connect(
-            lambda value: effect.setOpacity(float(value)))
-
-        def _done() -> None:
-            label.hide()
-            label.setGraphicsEffect(None)
-
-        anim.finished.connect(_done)
-        self._warning_anim = anim
-        anim.start()
+        if label is not None:
+            label.setText("")
+            label.setVisible(False)
+        self._status_text = ""
+        self._update_doc_label()
 
     # ------------------------------------------------------- updates/about
     def _check_updates(self, user: bool = True) -> None:
@@ -2339,24 +2346,104 @@ class MainWindow(QMainWindow):
     def _selection_changed(self) -> None:
         self._refresh_preview()
 
+    @staticmethod
+    def _preview_cache_key(path: Path, options: CleanOptions) -> tuple:
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            stamp = 0
+        return (str(path), stamp, tuple(sorted(vars(options).items())))
+
+    def _cache_preview(self, key: tuple, bundle: tuple) -> None:
+        self._preview_cache.pop(key, None)
+        self._preview_cache[key] = bundle
+        while len(self._preview_cache) > 24:
+            self._preview_cache.pop(next(iter(self._preview_cache)))
+
+    @staticmethod
+    def _doc_entry(title: str, before=None, after=None,
+                   ready: bool = True, error: str = "") -> dict:
+        return {"title": title, "before": before, "after": after,
+                "ready": ready, "error": error}
+
     def _refresh_preview(self) -> None:
-        path = self._selected_path()
-        if path is None:
+        rows = [i for i in self._selected_rows() if 0 <= i < len(self._paths)]
+        paths = [self._paths[i] for i in rows]
+        self._preview_token += 1
+        if not paths:
+            self._preview_docs = []
+            self._preview_paths_list = []
+            self._preview_selected_rows = []
+            self.file_list.set_active_row(-1)
             self.preview.clear("Select a PDF to preview it.")
             self._set_doc_title("")
             return
-        self._preview_path(path)
+        self._preview_selected_rows = rows
+        if len(paths) == 1:
+            self._preview_path(paths[0], rows[0])
+        else:
+            self._preview_paths(paths, rows)
 
-    def _preview_path(self, path: Path) -> None:
+    def _preview_path(self, path: Path, row: Optional[int] = None) -> None:
         self._set_doc_title(path.name)
         self._preview_token += 1
         token = self._preview_token
+        if row is None:
+            row = next((i for i, p in enumerate(self._paths) if p == path), -1)
+        self.file_list.set_active_row(row)
+        options = self._options()
+        key = self._preview_cache_key(path, options)
+        self._preview_token_keys[token] = key
+        cached = self._preview_cache.get(key)
+        if cached is not None:
+            analysis, before, after = cached
+            self._preview_ready(token, "", analysis, before, after)
+            return
         self.preview.clear("Analysing…")
-        worker = PreviewWorker(token, path, self._options(), self)
+        worker = PreviewWorker(token, path, options, self)
         worker.ready.connect(self._preview_ready)
         worker.finished.connect(worker.deleteLater)
         self._preview_worker = worker
         worker.start()
+
+    def _preview_paths(self, paths: list[Path], rows: list[int]) -> None:
+        """Continuous multi-PDF preview in exact table order."""
+        self._preview_token += 1
+        token = self._preview_token
+        options = self._options()
+        keys = [self._preview_cache_key(p, options) for p in paths]
+        self._preview_token_keys[token] = keys
+        self._preview_selected_rows = list(rows)
+        self._preview_paths_list = list(paths)
+        self._preview_docs = []
+        skip = set()
+        for i, (path, key) in enumerate(zip(paths, keys)):
+            cached = self._preview_cache.get(key)
+            if cached is not None:
+                analysis, before, after = cached
+                self._preview_docs.append(
+                    self._doc_entry(path.name, self._pixmaps(before),
+                                    self._pixmaps(after)))
+                skip.add(i)
+            else:
+                self._preview_docs.append(
+                    self._doc_entry(path.name, ready=False))
+        self._set_doc_title(paths[0].name)
+        self.file_list.set_active_row(rows[0])
+        self.preview.set_documents(self._preview_docs)
+        if len(skip) < len(paths):
+            worker = MultiPreviewWorker(token, paths, options, skip, self)
+            worker.docReady.connect(self._multi_preview_ready)
+            worker.finished.connect(worker.deleteLater)
+            self._preview_worker = worker
+            worker.start()
+
+    def _preview_active_doc_changed(self, index: int) -> None:
+        """Keep the sidebar glow in sync with the PDF visible in the preview."""
+        rows = getattr(self, "_preview_selected_rows", [])
+        if 0 <= index < len(rows) and 0 <= rows[index] < len(self._paths):
+            self.file_list.set_active_row(rows[index])
+            self._set_doc_title(self._paths[rows[index]].name)
 
     def _preview_ready(self, token: int, error: str, analysis, before: list, after: list) -> None:
         if token != self._preview_token:
@@ -2364,6 +2451,11 @@ class MainWindow(QMainWindow):
         if error or analysis is None:
             self.preview.clear(f"Preview failed: {error}")
             return
+        self._cache_preview(
+            self._preview_token_keys.pop(token,
+                                         self._preview_cache_key(
+                                             Path(analysis.path), self._options())),
+            (analysis, before, after))
         self._analyses[analysis.path] = analysis
         row = next((i for i, p in enumerate(self._paths) if p == Path(analysis.path)), None)
         if row is not None:
@@ -2377,6 +2469,32 @@ class MainWindow(QMainWindow):
         before_pix = self._pixmaps(before)
         after_pix = self._pixmaps(after)
         self.preview.set_images(before_pix or None, after_pix or None)
+
+    def _multi_preview_ready(self, token: int, index: int, error: str,
+                             analysis, before: list, after: list) -> None:
+        if token != self._preview_token or not 0 <= index < len(self._preview_paths_list):
+            return
+        path = self._preview_paths_list[index]
+        if error or analysis is None:
+            self._preview_docs[index] = self._doc_entry(
+                path.name, ready=True, error=error or "Preview failed")
+        else:
+            keys = self._preview_token_keys.get(token)
+            if keys and index < len(keys):
+                self._cache_preview(keys[index], (analysis, before, after))
+            self._analyses[analysis.path] = analysis
+            row = next((i for i, p in enumerate(self._paths) if p == path), None)
+            if row is not None:
+                self.file_list.set_details(
+                    row,
+                    name=path.name,
+                    pages=str(analysis.pages or "-"),
+                    size=human_size(analysis.size_bytes),
+                    watermarks=analysis.summary(),
+                )
+            self._preview_docs[index] = self._doc_entry(
+                path.name, self._pixmaps(before), self._pixmaps(after))
+        self.preview.set_documents(self._preview_docs, preserve_scroll=True)
 
     @staticmethod
     def _pixmaps(images: list | None) -> list:
@@ -2507,8 +2625,6 @@ class MainWindow(QMainWindow):
         self.merge_result_list.add(path.name, pages, size)
         self.merge_result_list.set_details(
             0, status="Done", output=str(path), take_to_watermark=True)
-        hint = self.merge_result_list.sizeHint()
-        self.merge_result_list.setMinimumSize(QSize(0, max(0, hint.height())))
         self.merge_result_scroll.setWidgetResizable(True)
         self.merge_result_scroll.setVisible(self._merge_mode)
 

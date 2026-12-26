@@ -42,6 +42,11 @@ def main() -> int:
     app.processEvents()
 
     assert window.file_list.isVisible(), "table appears once a file is queued"
+    assert window.file_list.height() == window.table_scroll.viewport().height(), \
+        "table fills the full available sidebar height"
+    assert window.table_scroll.verticalScrollBar().maximum() == 0, \
+        "no outer scrollbar when rows fit"
+    assert not window.file_list._vbar.isVisible(), "no row scrollbar when rows fit"
 
     window.preview.set_mode("before")
     app.processEvents()
@@ -147,7 +152,11 @@ def main() -> int:
     # add files while in merge mode -> only merge queue changes
     other = Path(tempfile.gettempdir()) / "txtwm.pdf"
     if not other.exists():
-        other = Path(sample)
+        import pymupdf
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 72), "Second sample PDF")
+        doc.save(other)
+        doc.close()
     window.add_paths([Path(sample), other])
     app.processEvents()
     assert window.merge_grid.count() == 2
@@ -177,6 +186,8 @@ def main() -> int:
     assert target.name.startswith("Merged "), "saved filename gets the prefix"
     assert target.parent.name == "Merged pdf", "separate merged folder"
     assert window.warning_label.text() == "Downloaded", "simple download message"
+    assert window.doc_label.text() == "Downloaded", \
+        "status replaces the file name in the top bar"
     assert window.merge_result_list.count() == 1, "only the merged file in result table"
     assert window.merge_result_list.details(0)["name"] == target.name
     assert window.merge_result_list.details(0)["take_to_watermark"]
@@ -399,6 +410,117 @@ def main() -> int:
     assert bool(root.property("maxed")), "maximized -> square frame"
     window._set_frame_rounded(False)
     assert not bool(root.property("maxed")), "windowed -> rounded frame"
+
+    # top-bar transient status: replaces the file name for 2.5 s, then restores
+    window._set_doc_title("quarterly.pdf")
+    app.processEvents()
+    assert window.doc_label.text() == "quarterly.pdf"
+    window._show_warning("Downloaded")
+    app.processEvents()
+    assert window.doc_label.text() == "Downloaded", "status shown in top bar"
+    assert window._warning_timer.interval() == 2500, "status lasts ~2.5 seconds"
+    window._hide_warning()
+    app.processEvents()
+    assert window.doc_label.text() == "quarterly.pdf", "file name reappears"
+
+    # sticky header: only rows scroll, and only when they exceed the space
+    import pymupdf
+    old_limit = window.max_import
+    window.max_import = 40
+    extras = []
+    for i in range(16):
+        extra = Path(tempfile.gettempdir()) / f"markgo_scroll_{i}.pdf"
+        if not extra.exists():
+            doc = pymupdf.open()
+            doc.new_page().insert_text((72, 72), f"Scroll sample {i}")
+            doc.save(extra)
+            doc.close()
+        extras.append(extra)
+    window.add_paths(extras)
+    app.processEvents()
+    assert window.file_list.height() == window.table_scroll.viewport().height(), \
+        "table keeps filling the sidebar with many rows"
+    assert window.table_scroll.verticalScrollBar().maximum() == 0, \
+        "outer table scroll area never scrolls"
+    assert window.file_list._vbar.isVisible(), "row scrollbar appears when needed"
+    window.file_list._vbar.setValue(2 * window.file_list.ROW_H)
+    app.processEvents()
+    assert window.file_list._row_at(10) == -1, "header never scrolls away"
+    assert window.file_list._row_at(window.file_list.HEADER_H + 5) == 2, \
+        "row hit-testing follows the scroll offset"
+    ev = QMouseEvent(QMouseEvent.Type.MouseButtonPress,
+                     QPoint(10, window.file_list.HEADER_H + 5),
+                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.NoModifier)
+    window.file_list.mousePressEvent(ev)
+    app.processEvents()
+    assert window.file_list.current_index() == 2, "click hits the scrolled row"
+    window.max_import = old_limit
+
+    # ---- continuous multi-PDF preview + sidebar sync -------------------
+    window._remove_rows(list(range(window.file_list.count())))
+    app.processEvents()
+    multi_dir = Path(tempfile.gettempdir()) / "markgo_smoke_multi"
+    multi_dir.mkdir(exist_ok=True)
+    multi_paths = []
+    for name, count in (("z_Multi_One.pdf", 2), ("a_Multi_Two.pdf", 1),
+                        ("m_Multi_Three.pdf", 2)):
+        p = multi_dir / name
+        if not p.exists():
+            doc = pymupdf.open()
+            for i in range(count):
+                doc.new_page().insert_text((72, 72), f"{name} {i + 1}")
+            doc.save(p)
+            doc.close()
+        multi_paths.append(p)
+    window.add_paths(multi_paths)
+    app.processEvents()
+    assert [window.file_list.details(i)["name"]
+            for i in range(3)] == [p.name for p in multi_paths], \
+        "table keeps exact add order"
+    window.file_list._toggle_select_all()
+    app.processEvents()
+    deadline = time.time() + 60
+    while (window._preview_worker is not None
+           and window._preview_worker.isRunning() and time.time() < deadline):
+        app.processEvents()
+        time.sleep(0.02)
+    app.processEvents()
+    cmp = window.preview.compare
+    assert [d["title"] for d in cmp._documents] == [p.name for p in multi_paths], \
+        "all selected PDFs appear sequentially in table order"
+    assert [len(d["before"]) for d in cmp._documents] == [2, 1, 2], \
+        "every page of every PDF is rendered in order"
+    layout = cmp._layout_docs
+    for i, doc in enumerate(layout):
+        assert doc["title_rect"].bottom() <= doc["rects"][0][0].top()
+        assert doc["title_rect"].left() == doc["rects"][0][0].left()
+        if i < 2:
+            assert doc["divider_y"] is not None
+            assert doc["bottom"] < doc["divider_y"] < layout[i + 1]["top"]
+    assert cmp.active_document_index() == 0
+    assert window.file_list.active_row() == 0
+    assert window.doc_label.text() == multi_paths[0].name
+    cmp._set_scroll(layout[1]["top"] + 10)
+    app.processEvents()
+    assert window.file_list.active_row() == 1, \
+        "sidebar glow follows the PDF visible in the preview"
+    assert window.doc_label.text() == multi_paths[1].name
+    cmp._set_scroll(layout[2]["top"] + 10)
+    app.processEvents()
+    assert window.file_list.active_row() == 2
+    cmp._set_scroll(0)
+    app.processEvents()
+    assert window.file_list.active_row() == 0
+    # header menu: Select all becomes Unselect all once every row is selected
+    from pdfcleaner.gui.widgets import _HeaderMoreMenu, _RowMenuItem
+    menu = _HeaderMoreMenu(3, 3, window.file_list)
+    assert [i._text for i in menu.findChildren(_RowMenuItem)][0] == "Unselect all"
+    menu.close()
+    window.file_list._toggle_select_all()
+    app.processEvents()
+    assert not window.file_list.selected_indices()
+    assert window.file_list.active_row() == -1
 
     print("interactions OK")
     sys.stdout.flush()
